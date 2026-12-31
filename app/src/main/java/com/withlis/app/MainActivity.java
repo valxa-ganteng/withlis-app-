@@ -23,6 +23,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -37,9 +38,15 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -63,15 +70,28 @@ public class MainActivity extends AppCompatActivity {
     private boolean webLoading = true;
     private String pendingHash = null;
 
-    /* Izin mikrofon untuk telepon suara, hanya untuk halaman Withlis. */
-    private PermissionRequest micRequest;
-    private final ActivityResultLauncher<String> micPerm =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-                if (micRequest == null) return;
-                if (granted) micRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-                else micRequest.deny();
-                micRequest = null;
+    /* Izin kamera + mikrofon untuk WebRTC, hanya untuk origin Withlis. */
+    private PermissionRequest pendingCallRequest;
+    private final ActivityResultLauncher<String[]> callPerm =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                PermissionRequest request = pendingCallRequest;
+                if (request == null) return;
+                pendingCallRequest = null;
+                String[] resources = request.getResources();
+                boolean granted = true;
+                for (String resource : resources) {
+                    if (!hasCallPermission(resource)) {
+                        granted = false;
+                        break;
+                    }
+                }
+                if (granted) request.grant(resources);
+                else request.deny();
             });
+
+    private CallAudio callAudio;
+    private byte[] nativeCallScript;
+    private volatile boolean nativeCallActive = false;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -162,6 +182,7 @@ public class MainActivity extends AppCompatActivity {
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         updater = new Updater(this, web);
+        callAudio = new CallAudio(this);
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -170,16 +191,33 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     String origin = String.valueOf(request.getOrigin());
                     boolean ours = origin.startsWith("file:") || origin.startsWith("https://valxa-ganteng.github.io");
-                    boolean audio = java.util.Arrays.asList(request.getResources())
-                            .contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
-                    if (!ours || !audio) {
+                    List<String> resources = new ArrayList<>();
+                    for (String resource : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
+                                || PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                            resources.add(resource);
+                        }
+                    }
+                    if (!ours || resources.isEmpty() || resources.size() != request.getResources().length
+                            || pendingCallRequest != null) {
                         request.deny();
-                    } else if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
-                            == PackageManager.PERMISSION_GRANTED) {
-                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                        return;
+                    }
+
+                    List<String> needed = new ArrayList<>();
+                    if (resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                            && !hasCallPermission(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                        needed.add(Manifest.permission.RECORD_AUDIO);
+                    }
+                    if (resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                            && !hasCallPermission(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                        needed.add(Manifest.permission.CAMERA);
+                    }
+                    if (needed.isEmpty()) {
+                        request.grant(resources.toArray(new String[0]));
                     } else {
-                        micRequest = request;
-                        micPerm.launch(Manifest.permission.RECORD_AUDIO);
+                        pendingCallRequest = request;
+                        callPerm.launch(needed.toArray(new String[0]));
                     }
                 });
             }
@@ -215,6 +253,20 @@ public class MainActivity extends AppCompatActivity {
                 if (pendingAuthQuery != null || pendingAuthError != null) deliverAuth();
                 deliverHash();
             }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (!isCallScriptUrl(url)) return super.shouldInterceptRequest(view, request);
+                try {
+                    if (nativeCallScript == null) nativeCallScript = readNativeCallScript();
+                    return new WebResourceResponse("application/javascript", "UTF-8",
+                            new ByteArrayInputStream(nativeCallScript));
+                } catch (Exception e) {
+                    // Jika aset tidak tersedia, biarkan WebView memakai bundel web asli.
+                    return super.shouldInterceptRequest(view, request);
+                }
+            }
         });
 
         if (savedInstanceState != null) {
@@ -234,6 +286,30 @@ public class MainActivity extends AppCompatActivity {
 
         deliverShareIntent(getIntent());
         handleHashIntent(getIntent());
+    }
+
+    private boolean hasCallPermission(String resource) {
+        String permission = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+                ? Manifest.permission.CAMERA : Manifest.permission.RECORD_AUDIO;
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean isCallScriptUrl(String url) {
+        if (url == null || !url.contains("/assets/call.js")) return false;
+        String updatedRoot = Uri.fromFile(getFilesDir()).toString() + "/web-";
+        return url.startsWith("file:///android_asset/www/")
+                || url.startsWith(updatedRoot)
+                || url.startsWith("https://valxa-ganteng.github.io/withlis-/");
+    }
+
+    private byte[] readNativeCallScript() throws IOException {
+        try (InputStream in = getAssets().open("call.js");
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            return out.toByteArray();
+        }
     }
 
     /* Cek update tiap app dibuka / kembali ke depan. */
@@ -334,7 +410,21 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onDestroy() {
+        if (pendingCallRequest != null) {
+            pendingCallRequest.deny();
+            pendingCallRequest = null;
+        }
+        if (callAudio != null) callAudio.release();
+        super.onDestroy();
+    }
+
+    @Override
     public void onBackPressed() {
+        if (nativeCallActive && web != null) {
+            web.evaluateJavascript("window.__withlisEndCall&&window.__withlisEndCall()", null);
+            return;
+        }
         if (web != null && web.canGoBack()) {
             web.goBack();
         } else {
@@ -432,6 +522,32 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void webReady() {
             updater.webReady();
+        }
+
+        /* Nada dering/ringback dikendalikan native agar berhenti saat diangkat/ditutup. */
+        @JavascriptInterface
+        public void callSound(final String action) {
+            runOnUiThread(() -> {
+                if (callAudio == null) return;
+                if ("incoming".equals(action)) callAudio.startIncoming();
+                else if ("outgoing".equals(action)) callAudio.startOutgoing();
+                else callAudio.stopSound();
+            });
+        }
+
+        @JavascriptInterface
+        public void setSpeaker(final boolean on) {
+            runOnUiThread(() -> { if (callAudio != null) callAudio.setSpeaker(on); });
+        }
+
+        @JavascriptInterface
+        public void callEnded() {
+            runOnUiThread(() -> { if (callAudio != null) callAudio.endCall(); });
+        }
+
+        @JavascriptInterface
+        public void callActive(final boolean active) {
+            nativeCallActive = active;
         }
 
         /* Ikuti redirect link pendek (vm.tiktok.com, instagram.com/share/...).

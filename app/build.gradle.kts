@@ -11,8 +11,8 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 350
-        versionName = "3.5"
+        versionCode = 360
+        versionName = "3.6"
     }
 
     signingConfigs {
@@ -50,14 +50,21 @@ android {
 val webSource = rootProject.file("../web")
 val webDest = layout.projectDirectory.dir("src/main/assets/www")
 val syncWebAssets by tasks.registering(Copy::class) {
+    // call.js milik APK diganti dengan implementasi suara + video native shell.
+    // Semua aset PWA lain tetap disalin dari repo web agar update tidak rusak.
     from(webSource) {
-        exclude("**/.git/**", "**/node_modules/**", "**/.codebuddy/**", "**/.DS_Store")
+        exclude("**/.git/**", "**/node_modules/**", "**/.codebuddy/**", "**/.DS_Store", "assets/call.js")
+    }
+    from(layout.projectDirectory.dir("src/main/call")) {
+        into("assets")
     }
     into(webDest)
+    doFirst { webDest.asFile.deleteRecursively() }
 }
 
 android.sourceSets.getByName("main") {
-    assets.srcDirs("src/main/assets")
+    // call.js juga dipakai sebagai fallback saat bundel ../web tidak tersedia.
+    assets.srcDirs("src/main/assets", "src/main/call")
 }
 
 // bundel web selalu ikut ter-build
