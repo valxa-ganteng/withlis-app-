@@ -51,6 +51,7 @@ public class MainActivity extends AppCompatActivity {
     private String pendingAuthQuery = null;
     private String pendingAuthError = null;
     private boolean webLoading = true;
+    private String pendingHash = null;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -115,6 +116,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 deliverShareIntent(getIntent());
                 if (pendingAuthQuery != null || pendingAuthError != null) deliverAuth();
+                deliverHash();
             }
         });
 
@@ -133,6 +135,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         deliverShareIntent(getIntent());
+        handleHashIntent(getIntent());
     }
 
     @Override
@@ -141,6 +144,27 @@ public class MainActivity extends AppCompatActivity {
         setIntent(intent);
         if (handleAuthIntent(intent)) return;
         deliverShareIntent(intent);
+        handleHashIntent(intent);
+    }
+
+    /* Notifikasi diketuk → buka layar tertentu (mis. #/home, #/patungan). */
+    private void handleHashIntent(Intent intent) {
+        if (intent == null) return;
+        String h = intent.getStringExtra("withlis_hash");
+        if (h == null || h.isEmpty()) return;
+        intent.removeExtra("withlis_hash");
+        pendingHash = h;
+        deliverHash();
+    }
+
+    private void deliverHash() {
+        if (pendingHash == null || web == null || !pageReady) return;
+        String h = pendingHash;
+        pendingHash = null;
+        runOnUiThread(() -> {
+            if (web == null) return;
+            web.evaluateJavascript("try{location.hash=" + jsString(h) + ";}catch(e){}", null);
+        });
     }
 
     /* withlis://auth?code=... (sukses) atau ?error=... (ditolak Google). */
@@ -259,6 +283,18 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    /* Nyalakan service pemantau notifikasi (kalau kode pairing sudah ada). */
+    private void startWatch() {
+        try {
+            SharedPreferences sp = getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE);
+            String code = sp.getString("code", "");
+            if (code == null || code.isEmpty()) return;
+            Intent i = new Intent(this, NotifyService.class);
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+            else startService(i);
+        } catch (Exception ignored) {}
+    }
+
     private static String jsString(String s) {
         if (s == null) return "\"\"";
         StringBuilder b = new StringBuilder("\"");
@@ -355,6 +391,73 @@ public class MainActivity extends AppCompatActivity {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception ignored) {}
             });
+        }
+
+        /* ---------- notifikasi native (pengganti Web Notification di WebView) ---------- */
+
+        /* "granted" / "denied" — dipakai notify.js untuk status izin. */
+        @JavascriptInterface
+        public String notifPermission() {
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    boolean ok = ContextCompat.checkSelfPermission(MainActivity.this,
+                            Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+                    if (!ok) return "denied";
+                }
+                return NotifyService.canNotify(MainActivity.this) ? "granted" : "denied";
+            } catch (Exception e) { return "denied"; }
+        }
+
+        @JavascriptInterface
+        public void requestNotifPermission() {
+            runOnUiThread(() -> {
+                try {
+                    if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        /* Tampilkan notifikasi sistem sekarang juga. */
+        @JavascriptInterface
+        public void notify(final String title, final String body, final String url) {
+            runOnUiThread(() -> {
+                try {
+                    int id = 3000 + (int) (System.currentTimeMillis() % 50000);
+                    NotifyService.post(MainActivity.this, id, title, body, url);
+                } catch (Exception ignored) {}
+            });
+        }
+
+        /* Simpan konfigurasi pemantau + nyalakan service latar belakang. */
+        @JavascriptInterface
+        public void watch(final String code, final String url, final String key, final String notifyOn) {
+            try {
+                getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit()
+                        .putString("code", code == null ? "" : code)
+                        .putString("url", url == null ? "" : url)
+                        .putString("key", key == null ? "" : key)
+                        .putBoolean("notify", !"0".equals(notifyOn))
+                        .apply();
+                startWatch();
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void unwatch() {
+            try {
+                getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit().remove("code").apply();
+                stopService(new Intent(MainActivity.this, NotifyService.class));
+            } catch (Exception ignored) {}
+        }
+
+        /* Snapshot pembanding dari state lokal (biar aksi sendiri tidak
+           memicu notifikasi). Format: {"items":n,"notes":n,"saved":n,"dates":n} */
+        @JavascriptInterface
+        public void watchSnapshot(final String json) {
+            try {
+                getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit()
+                        .putString("snap", json == null ? "" : json).apply();
+            } catch (Exception ignored) {}
         }
 
         /* APK mewajibkan login Google (layar login tampil duluan). */

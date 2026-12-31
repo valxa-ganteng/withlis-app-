@@ -17,8 +17,16 @@ memuat PWA Withlis (bundel lokal `assets/www`, hasil build) plus jembatan native
   home-screen widget; `onWidgetAction("add")` membuka form Tambah.
 - **Ikon** — foto berdua (dari `assets/icon-512.png` + `icon-maskable-1024.png`) di semua
   densitas `mipmap-*` + adaptive icon (`mipmap-anydpi-v26`).
+- **Notifikasi HP** — `NotifyService` (foreground service `dataSync`) memantau baris
+  Supabase tiap 10 detik dan mengirim notifikasi native saat pasangan menambah
+  wishlist / catatan / tabungan / tanggal spesial. Snapshot pembanding diperbarui
+  dari web lewat `WithlisNative.watchSnapshot(json)` supaya aksi sendiri tidak
+  memicu notifikasi. `WithlisNative.notify(title, body, url)` untuk notifikasi
+  langsung; `watch(code, url, key, notifyOn)` / `unwatch()` mengatur service;
+  `notifPermission()` / `requestNotifPermission()` untuk izin Android 13+.
+  BootReceiver menyalakan lagi service setelah HP restart.
 
-Versi: **v2.4** (versionCode `240`, versionName `2.4`), minSdk 24, targetSdk 34.
+Versi: **v2.6** (versionCode `260`, versionName `2.6`), minSdk 24, targetSdk 34.
 
 ## Build
 

@@ -1,0 +1,316 @@
+package com.withlis.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.Looper;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.ServiceCompat;
+import androidx.core.content.ContextCompat;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+
+/**
+ * Service latar belakang: memantau baris sync Supabase milik pasangan dan
+ * mengirim notifikasi HP saat ada wishlist / catatan / tabungan / tanggal baru.
+ *
+ * Snapshot pembanding disimpan di SharedPreferences ("withlis_watch" /
+ * "watch_snap") dan ikut diperbarui oleh halaman web lewat jembatan
+ * WithlisNative.watchSnapshot() setiap kali ada perubahan dari HP ini,
+ * jadi aksi sendiri tidak memicu notifikasi.
+ */
+public class NotifyService extends Service {
+
+    public static final String PREFS = "withlis_watch";
+    public static final String CH_SERVICE = "withlis_service";
+    public static final String CH_UPDATES = "withlis_updates";
+    private static final long INTERVAL_MS = 10000L;
+    private static final int ID_SERVICE = 1001;
+
+    private HandlerThread thread;
+    private Handler handler;
+    private volatile boolean running = false;
+
+    /* ---------- helper statis (dipakai juga oleh MainActivity) ---------- */
+
+    public static void ensureChannels(Context c) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            NotificationChannel svc = new NotificationChannel(CH_SERVICE, "Withlis aktif", NotificationManager.IMPORTANCE_LOW);
+            svc.setDescription("Status pemantauan wishlist kalian berdua");
+            svc.setShowBadge(false);
+            nm.createNotificationChannel(svc);
+
+            NotificationChannel upd = new NotificationChannel(CH_UPDATES, "Kabar dari pasangan", NotificationManager.IMPORTANCE_HIGH);
+            upd.setDescription("Wishlist, catatan, tabungan, dan tanggal baru dari pasangan");
+            upd.enableVibration(true);
+            upd.setVibrationPattern(new long[]{0, 140, 90, 140});
+            nm.createNotificationChannel(upd);
+        } catch (Exception ignored) {}
+    }
+
+    public static boolean canNotify(Context c) {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                if (ContextCompat.checkSelfPermission(c, android.Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) return false;
+            }
+            return NotificationManagerCompat.from(c).areNotificationsEnabled();
+        } catch (Exception e) { return false; }
+    }
+
+    public static void post(Context c, int id, String title, String body, String hash) {
+        if (!canNotify(c)) return;
+        ensureChannels(c);
+        try {
+            Intent i = new Intent(c, MainActivity.class);
+            i.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (hash != null && !hash.isEmpty()) i.putExtra("withlis_hash", hash);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getActivity(c, id, i, flags);
+
+            NotificationCompat.Builder b = new NotificationCompat.Builder(c, CH_UPDATES)
+                    .setSmallIcon(R.drawable.ic_stat_withlis)
+                    .setContentTitle(title == null ? "Withlis" : title)
+                    .setContentText(body == null ? "" : body)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(body == null ? "" : body))
+                    .setAutoCancel(true)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                    .setContentIntent(pi)
+                    .setColor(0xFFD24B6A)
+                    .setWhen(System.currentTimeMillis())
+                    .setShowWhen(true);
+            NotificationManagerCompat.from(c).notify(id, b.build());
+        } catch (Exception ignored) {}
+    }
+
+    private Notification buildServiceNotification() {
+        ensureChannels(this);
+        Intent i = new Intent(this, MainActivity.class);
+        i.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getActivity(this, 0, i, flags);
+        return new NotificationCompat.Builder(this, CH_SERVICE)
+                .setSmallIcon(R.drawable.ic_stat_withlis)
+                .setContentTitle("Withlis aktif")
+                .setContentText("Memantau wishlist kalian berdua")
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .build();
+    }
+
+    /* ---------- lifecycle ---------- */
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ensureChannels(this);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        try {
+            Notification n = buildServiceNotification();
+            if (Build.VERSION.SDK_INT >= 29) {
+                ServiceCompat.startForeground(this, ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(ID_SERVICE, n);
+            }
+        } catch (Exception ignored) {}
+
+        if (!running) {
+            running = true;
+            thread = new HandlerThread("withlis-watch");
+            thread.start();
+            handler = new Handler(thread.getLooper());
+            handler.post(pollTask);
+        }
+        return START_STICKY;
+    }
+
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) return;
+            try { pollOnce(); } catch (Exception ignored) {}
+            if (running && handler != null) handler.postDelayed(this, INTERVAL_MS);
+        }
+    };
+
+    @Override
+    public void onDestroy() {
+        running = false;
+        try { if (handler != null) handler.removeCallbacksAndMessages(null); } catch (Exception ignored) {}
+        try { if (thread != null) thread.quitSafely(); } catch (Exception ignored) {}
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    /* ---------- polling + diff ---------- */
+
+    private void pollOnce() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String code = sp.getString("code", "");
+        String url = sp.getString("url", "");
+        String key = sp.getString("key", "");
+        boolean notifyOn = sp.getBoolean("notify", true);
+        if (code == null || code.isEmpty() || url == null || url.isEmpty() || key == null || key.isEmpty()) {
+            stopSelf();
+            return;
+        }
+
+        String data = fetchRow(url, key, code);
+        if (data == null) return; // gagal jaringan — coba lagi nanti
+
+        JSONObject snap = snapshotOf(data);
+        String prevRaw = sp.getString("snap", "");
+        if (prevRaw == null || prevRaw.isEmpty()) {
+            sp.edit().putString("snap", snap.toString()).apply();
+            return; // baseline pertama, jangan notifikasi
+        }
+
+        JSONObject prev;
+        try { prev = new JSONObject(prevRaw); } catch (Exception e) { prev = null; }
+        if (prev == null) { sp.edit().putString("snap", snap.toString()).apply(); return; }
+
+        int dItems = snap.optInt("items") - prev.optInt("items");
+        int dNotes = snap.optInt("notes") - prev.optInt("notes");
+        long dSaved = snap.optLong("saved") - prev.optLong("saved");
+        int dDates = snap.optInt("dates") - prev.optInt("dates");
+
+        if (notifyOn) {
+            if (dItems > 0) {
+                post(this, 2001, "Wishlist baru masuk 🎁",
+                        "Pasanganmu menambah " + dItems + " wishlist baru.", "#/home");
+            }
+            if (dNotes > 0) {
+                post(this, 2002, "Catatan baru 💬",
+                        "Ada " + dNotes + " catatan baru dari pasanganmu.", "#/home");
+            }
+            if (dSaved > 0) {
+                post(this, 2003, "Tabungan naik 💰",
+                        "Patungan bertambah " + rupiah(dSaved) + ".", "#/patungan");
+            }
+            if (dDates > 0) {
+                post(this, 2004, "Tanggal spesial baru 📅",
+                        "Pasanganmu menambah " + dDates + " tanggal spesial.", "#/kita");
+            }
+        }
+        sp.edit().putString("snap", snap.toString()).apply();
+    }
+
+    private JSONObject snapshotOf(String dataJson) {
+        JSONObject out = new JSONObject();
+        int items = 0, notes = 0, dates = 0;
+        long saved = 0;
+        try {
+            JSONObject d = new JSONObject(dataJson);
+            JSONArray it = d.optJSONArray("items");
+            if (it != null) {
+                items = it.length();
+                for (int i = 0; i < it.length(); i++) {
+                    JSONObject o = it.optJSONObject(i);
+                    if (o == null) continue;
+                    JSONArray ns = o.optJSONArray("notes");
+                    if (ns != null) notes += ns.length();
+                }
+            }
+            JSONArray gs = d.optJSONArray("goals");
+            if (gs != null) {
+                for (int i = 0; i < gs.length(); i++) {
+                    JSONObject g = gs.optJSONObject(i);
+                    if (g != null) saved += (long) g.optDouble("saved", 0);
+                }
+            }
+            JSONArray ds = d.optJSONArray("dates");
+            if (ds != null) dates = ds.length();
+            out.put("items", items);
+            out.put("notes", notes);
+            out.put("saved", saved);
+            out.put("dates", dates);
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private String rupiah(long n) {
+        String s = String.valueOf(Math.abs(n));
+        StringBuilder b = new StringBuilder();
+        int len = s.length();
+        for (int i = 0; i < len; i++) {
+            if (i > 0 && (len - i) % 3 == 0) b.append('.');
+            b.append(s.charAt(i));
+        }
+        return (n < 0 ? "-Rp " : "Rp ") + b.toString();
+    }
+
+    private String fetchRow(String baseUrl, String anonKey, String code) {
+        HttpURLConnection conn = null;
+        try {
+            String url = baseUrl.replaceAll("/+$", "") + "/rest/v1/withlis_space?code=eq."
+                    + URLEncoder.encode(code, "UTF-8") + "&select=data";
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(9000);
+            conn.setReadTimeout(9000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("apikey", anonKey);
+            if (anonKey.startsWith("eyJ")) conn.setRequestProperty("Authorization", "Bearer " + anonKey);
+            conn.setRequestProperty("Accept", "application/json");
+            int code_ = conn.getResponseCode();
+            if (code_ < 200 || code_ >= 300) return null;
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"))) {
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+            }
+            String body = sb.toString();
+            if (body.isEmpty()) return null;
+            JSONArray rows = new JSONArray(body);
+            if (rows.length() == 0) return null;
+            JSONObject row = rows.optJSONObject(0);
+            if (row == null) return null;
+            JSONObject data = row.optJSONObject("data");
+            if (data == null) return null;
+            // pastikan baris memang milik kode pasangan ini
+            JSONObject prof = data.optJSONObject("profile");
+            if (prof != null) {
+                String rc = prof.optString("pairingCode", "");
+                if (!rc.isEmpty() && !rc.equals(code)) return null;
+            }
+            return data.toString();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { if (conn != null) conn.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+}
