@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -60,6 +61,16 @@ public class MainActivity extends AppCompatActivity {
     private String pendingAuthError = null;
     private boolean webLoading = true;
     private String pendingHash = null;
+
+    /* Izin mikrofon untuk telepon suara, hanya untuk halaman Withlis. */
+    private PermissionRequest micRequest;
+    private final ActivityResultLauncher<String> micPerm =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (micRequest == null) return;
+                if (granted) micRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                else micRequest.deny();
+                micRequest = null;
+            });
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -151,7 +162,26 @@ public class MainActivity extends AppCompatActivity {
 
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
 
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    String origin = String.valueOf(request.getOrigin());
+                    boolean ours = origin.startsWith("file:") || origin.startsWith("https://valxa-ganteng.github.io");
+                    boolean audio = java.util.Arrays.asList(request.getResources())
+                            .contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+                    if (!ours || !audio) {
+                        request.deny();
+                    } else if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
+                            == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } else {
+                        micRequest = request;
+                        micPerm.launch(Manifest.permission.RECORD_AUDIO);
+                    }
+                });
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
