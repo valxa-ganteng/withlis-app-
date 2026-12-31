@@ -10,6 +10,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -18,8 +21,10 @@ import android.os.Looper;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.Person;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.IconCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -82,6 +87,25 @@ public class NotifyService extends Service {
     }
 
     public static void post(Context c, int id, String title, String body, String hash) {
+        post(c, id, title, body, hash, false);
+    }
+
+    /* Bulatan ungu berisi huruf depan nama pengirim. */
+    private static Bitmap initial(String name) {
+        Bitmap bm = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(bm);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xFF8E5BB5);
+        cv.drawCircle(64, 64, 64, p);
+        p.setColor(0xFFFFFFFF);
+        p.setTextSize(64);
+        p.setTextAlign(Paint.Align.CENTER);
+        String s = name == null || name.isEmpty() ? "W" : name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase();
+        cv.drawText(s, 64, 64 - (p.ascent() + p.descent()) / 2, p);
+        return bm;
+    }
+
+    private static void post(Context c, int id, String title, String body, String hash, boolean chat) {
         if (!canNotify(c)) return;
         ensureChannels(c);
         try {
@@ -104,6 +128,14 @@ public class NotifyService extends Service {
                     .setColor(0xFF8E5BB5)
                     .setWhen(System.currentTimeMillis())
                     .setShowWhen(true);
+            if (chat) {
+                String name = title == null || title.isEmpty() ? "Pasangan" : title;
+                Person sender = new Person.Builder().setName(name)
+                        .setIcon(IconCompat.createWithBitmap(initial(name))).build();
+                b.setStyle(new NotificationCompat.MessagingStyle(new Person.Builder().setName("Kamu").build())
+                        .addMessage(body == null ? "" : body, System.currentTimeMillis(), sender))
+                        .setCategory(NotificationCompat.CATEGORY_MESSAGE);
+            }
             NotificationManagerCompat.from(c).notify(id, b.build());
         } catch (Exception ignored) {}
     }
@@ -248,7 +280,7 @@ public class NotifyService extends Service {
                 }
             }
         } catch (Exception ignored) {}
-        post(this, 2002, title, body, hash);
+        post(this, 2002, title, body, hash, true);
     }
 
     private JSONObject snapshotOf(String dataJson) {
