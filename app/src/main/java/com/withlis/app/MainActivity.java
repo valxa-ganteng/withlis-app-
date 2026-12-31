@@ -359,14 +359,12 @@ public class MainActivity extends AppCompatActivity {
         if (web != null) web.setBackgroundColor(color);
 
         Window window = getWindow();
+        // Kedua bar diberi warna eksplisit agar tidak jatuh ke warna default
+        // Android saat root WebView transparan atau gesture navigation aktif.
+        window.setStatusBarColor(color);
+        window.setNavigationBarColor(color);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Status bar transparan mengikuti konten; navigation bar diberi
-            // warna yang sama agar tidak kembali hitam pada gesture navigation.
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(color);
-        } else {
-            window.setStatusBarColor(color);
-            window.setNavigationBarColor(color);
+            window.setNavigationBarDividerColor(Color.TRANSPARENT);
         }
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(window, window.getDecorView());

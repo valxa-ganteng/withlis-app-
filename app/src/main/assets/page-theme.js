@@ -83,11 +83,11 @@
       document.mozFullScreenElement || document.msFullscreenElement || null;
   }
 
-  /* Video yang mengisi viewport dianggap immersive. Back native akan keluar
-     dari mode ini sebelum melanjutkan navigasi biasa. */
+  /* Video/iframe yang mengisi viewport dianggap immersive. Back native akan
+     keluar dari mode ini sebelum melanjutkan navigasi biasa. */
   function largeMedia() {
     try {
-      var videos = document.querySelectorAll("video");
+      var videos = document.querySelectorAll("video, iframe");
       var vw = window.innerWidth || document.documentElement.clientWidth;
       var vh = window.innerHeight || document.documentElement.clientHeight;
       if (vw <= 0 || vh <= 0) return null;
