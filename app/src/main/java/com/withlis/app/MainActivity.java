@@ -102,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
     private volatile boolean nativeCallActive = false;
     private FrameLayout contentRoot;
     private WindowInsetsCompat lastInsets;
+    private boolean systemBarsHidden = false;
     private volatile boolean pageDark = false;
     private volatile int pageBarColor = BAR_LIGHT;
     private volatile boolean pageFullScreen = false;
@@ -358,20 +359,29 @@ public class MainActivity extends AppCompatActivity {
         if (web != null) web.setBackgroundColor(color);
 
         Window window = getWindow();
+        // Kedua bar diberi warna eksplisit agar tidak jatuh ke warna default
+        // Android saat root WebView transparan atau gesture navigation aktif.
+        window.setStatusBarColor(color);
+        window.setNavigationBarColor(color);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Status bar transparan mengikuti konten; navigation bar diberi
-            // warna yang sama agar tidak kembali hitam pada gesture navigation.
-            window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(color);
-        } else {
-            window.setStatusBarColor(color);
-            window.setNavigationBarColor(color);
+            window.setNavigationBarDividerColor(Color.TRANSPARENT);
         }
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(!dark);
             controller.setAppearanceLightNavigationBars(!dark);
+            boolean immersive = nativeCallActive || pageFullScreen;
+            if (immersive && !systemBarsHidden) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsetsCompat.Type.systemBars());
+                systemBarsHidden = true;
+            } else if (!immersive && systemBarsHidden) {
+                controller.show(WindowInsetsCompat.Type.systemBars());
+                systemBarsHidden = false;
+                ViewCompat.requestApplyInsets(contentRoot);
+            }
         }
         applyContentInsets();
     }
@@ -382,9 +392,17 @@ public class MainActivity extends AppCompatActivity {
         if (insets == null) insets = ViewCompat.getRootWindowInsets(contentRoot);
         int top = 0, bottom = 0;
         if (insets != null) {
-            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-            top = bars.top;
-            bottom = bars.bottom;
+            if (systemBarsHidden) {
+                // Pada immersive mode gunakan cutout saja; inset system bar lama
+                // jangan sampai membuat padding palsu setelah bar disembunyikan.
+                var cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
+                top = cutout.top;
+                bottom = cutout.bottom;
+            } else {
+                var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            }
         }
         boolean full = nativeCallActive || pageFullScreen;
         // Halaman biasa tetap di-padding. Pada full-screen konten berada di
@@ -610,6 +628,10 @@ public class MainActivity extends AppCompatActivity {
             web.evaluateJavascript("(function(){try{var e=document.fullscreenElement||" +
                     "document.webkitFullscreenElement;if(e&&e.exitFullscreen)e.exitFullscreen();" +
                     "else if(e&&e.webkitExitFullscreen)e.webkitExitFullscreen();}catch(e){}})();", null);
+            // Large-media immersive tidak selalu memiliki Fullscreen API;
+            // back tetap harus keluar dari mode tersebut, bukan terjebak.
+            pageFullScreen = false;
+            applySystemBars();
             return;
         }
         if (web != null && web.canGoBack()) {

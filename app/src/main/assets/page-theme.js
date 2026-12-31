@@ -83,11 +83,11 @@
       document.mozFullScreenElement || document.msFullscreenElement || null;
   }
 
-  /* Video yang mengisi viewport dipakai sebagai latar, tetapi bukan berarti
-     back button harus keluar full-screen bila API Fullscreen belum aktif. */
+  /* Video/iframe yang mengisi viewport dianggap immersive. Back native akan
+     keluar dari mode ini sebelum melanjutkan navigasi biasa. */
   function largeMedia() {
     try {
-      var videos = document.querySelectorAll("video");
+      var videos = document.querySelectorAll("video, iframe");
       var vw = window.innerWidth || document.documentElement.clientWidth;
       var vh = window.innerHeight || document.documentElement.clientHeight;
       if (vw <= 0 || vh <= 0) return null;
@@ -172,7 +172,7 @@
     if (!color) color = fallback;
     var value = hex(color);
     var dark = isDark(color);
-    var full = !!fs;
+    var full = !!fs || !!media;
     var payload = value + "|" + dark + "|" + full;
     if (payload !== lastPayload) {
       var delivered = false;

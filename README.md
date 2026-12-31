@@ -26,14 +26,14 @@ memuat PWA Withlis (bundel lokal `assets/www`, hasil build) plus jembatan native
   `notifPermission()` / `requestNotifPermission()` untuk izin Android 13+.
   BootReceiver menyalakan lagi service setelah HP restart.
 
-Versi: **v3.7.1** (versionCode `371`, versionName `3.7.1`), minSdk 24, targetSdk 34.
+Versi: **v3.7.2** (versionCode `372`, versionName `3.7.2`), minSdk 24, targetSdk 34.
 
 Telepon WebView/WebRTC (v3.7) memakai profil pasangan yang sama, mendukung suara
 dua arah, video dua arah, bisu, speaker, kamera mati/balik, dan izin Android.
 Kontrol media tersedia sejak tahap menelepon; nada incoming/ringback memakai
 kode Web Audio sendiri dan berhenti saat panggilan diangkat atau ditutup.
-Layar panggilan dan halaman full-screen mendukung edge-to-edge dengan inset; system bar
-mengikuti warna latar aktual tiap halaman, termasuk navigation bar bawah.
+Layar panggilan dan halaman full-screen menggunakan immersive mode; system bar disembunyikan
+saat full-screen dan navigation bar pada halaman biasa mengikuti warna latar aktual.
 
 ## Build
 
@@ -82,7 +82,7 @@ withlis-release.jks                      # signing key (jangan dipublikasikan se
 ## Rilis
 
 APK di-upload ke GitHub Releases repo ini dan repo web
-(`valxa-ganteng/withlis-`). Tag rilis berikutnya: `v3.7.1`.
+(`valxa-ganteng/withlis-`). Tag rilis berikutnya: `v3.7.2`.
 
 ## Ubah URL web
 
