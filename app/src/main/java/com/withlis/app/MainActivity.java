@@ -3,7 +3,9 @@ package com.withlis.app;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -41,6 +43,14 @@ public class MainActivity extends AppCompatActivity {
     private WebView web;
     private boolean pageReady = false;
     private String pendingShare = null;
+
+    /* Callback OAuth: Custom Tab diarahkan ke withlis://auth?code=... dan
+       ditangkap di onNewIntent. Query disimpan sementara lalu diambil JS
+       lewat WithlisNative.consumeAuthUrl(). */
+    private static final String PREFS = "withlis_prefs";
+    private String pendingAuthQuery = null;
+    private String pendingAuthError = null;
+    private boolean webLoading = true;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -97,19 +107,22 @@ public class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 pageReady = true;
+                webLoading = false;
                 if (pendingShare != null) {
                     String p = pendingShare;
                     pendingShare = null;
                     sendShare(p);
                 }
                 deliverShareIntent(getIntent());
+                if (pendingAuthQuery != null || pendingAuthError != null) deliverAuth();
             }
         });
 
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
-            web.loadUrl(hasLocalBundle() ? LOCAL_URL : REMOTE_URL);
+            String base = hasLocalBundle() ? LOCAL_URL : REMOTE_URL;
+            web.loadUrl(base + "?native=1");
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -126,7 +139,63 @@ public class MainActivity extends AppCompatActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (handleAuthIntent(intent)) return;
         deliverShareIntent(intent);
+    }
+
+    /* withlis://auth?code=... (sukses) atau ?error=... (ditolak Google). */
+    private boolean handleAuthIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return false;
+        Uri u = intent.getData();
+        if (!"withlis".equals(u.getScheme()) || !"auth".equals(u.getHost())) return false;
+        String q = u.getEncodedQuery();
+        if (q == null) q = "";
+        if (q.contains("code=")) {
+            pendingAuthQuery = "?" + q;
+            pendingAuthError = null;
+        } else {
+            pendingAuthQuery = null;
+            String e = u.getQueryParameter("error_description");
+            if (e == null) e = u.getQueryParameter("error");
+            pendingAuthError = (e == null || e.isEmpty()) ? "Login dibatalkan" : e;
+        }
+        intent.setData(null);
+        deliverAuth();
+        return true;
+    }
+
+    /* Kirim hasil OAuth ke JS: re-init auth.js lalu segarkan layar. */
+    private void deliverAuth() {
+        if (web == null) return;
+        if (!pageReady) return; // akan dikirim ulang saat onPageFinished (lihat onCreate)
+        runOnUiThread(() -> {
+            if (web == null) return;
+            String js = "(function(){try{" +
+                    "if(window.Auth&&Auth.init){Auth.init().then(function(){if(window.render){window.render();}});}" +
+                    "}catch(e){}})();";
+            web.evaluateJavascript(js, null);
+        });
+    }
+
+    /* Buka halaman Google untuk OAuth. Utamakan Custom Tab lewat ACTION_VIEW +
+       CATEGORY_BROWSABLE (Chrome otomatis buka Custom Tab); kalau tidak ada
+       browser, jatuh ke ACTION_VIEW biasa. Callback withlis://auth ditangkap
+       oleh intent-filter di manifest. */
+    private void openAuthTab(final String url) {
+        runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {
+                    nativeToast("Tidak bisa membuka Google");
+                }
+            }
+        });
     }
 
     @Override
@@ -286,6 +355,62 @@ public class MainActivity extends AppCompatActivity {
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception ignored) {}
             });
+        }
+
+        /* APK mewajibkan login Google (layar login tampil duluan). */
+        @JavascriptInterface
+        public boolean loginRequired() {
+            return true;
+        }
+
+        /* Halaman Google untuk OAuth dibuka di Custom Tab (bukan di WebView)
+           supaya akun Google & callback withlis://auth jalan normal. */
+        @JavascriptInterface
+        public void openAuthUrl(final String url) {
+            if (url != null && !url.isEmpty()) openAuthTab(url);
+        }
+
+        /* redirect_uri yang didaftarkan di Supabase (deep link balik ke app). */
+        @JavascriptInterface
+        public String authRedirect() {
+            return "withlis://auth";
+        }
+
+        /* Query callback OAuth yang tertunda (dipanggil auth.js sekali). */
+        @JavascriptInterface
+        public String consumeAuthUrl() {
+            String q = pendingAuthQuery;
+            pendingAuthQuery = null;
+            return q == null ? "" : q;
+        }
+
+        @JavascriptInterface
+        public String consumeAuthError() {
+            String e = pendingAuthError;
+            pendingAuthError = null;
+            return e == null ? "" : e;
+        }
+
+        @JavascriptInterface
+        public void clearPendingAuth() {
+            pendingAuthQuery = null;
+            pendingAuthError = null;
+        }
+
+        /* Simpan status login supaya shell tahu (opsional, untuk deep link). */
+        @JavascriptInterface
+        public void setAuth(String on) {
+            try {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean("logged_in", "1".equals(on)).apply();
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public boolean isLoggedIn() {
+            try {
+                return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("logged_in", false);
+            } catch (Exception e) { return false; }
         }
     }
 }
