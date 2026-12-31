@@ -18,6 +18,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -34,7 +35,9 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import java.io.BufferedReader;
@@ -45,6 +48,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,6 +59,8 @@ public class MainActivity extends AppCompatActivity {
        Fallback ke situs online kalau bundel lokal tidak ada. */
     private static final String LOCAL_URL = "file:///android_asset/www/index.html";
     private static final String REMOTE_URL = "https://valxa-ganteng.github.io/withlis-/index.html";
+    private static final int BAR_DARK = 0xFF0B141A;
+    private static final int BAR_LIGHT = 0xFFF7F3FA;
 
     private WebView web;
     private boolean pageReady = false;
@@ -91,7 +97,11 @@ public class MainActivity extends AppCompatActivity {
 
     private CallAudio callAudio;
     private byte[] nativeCallScript;
+    private byte[] pageThemeScript;
     private volatile boolean nativeCallActive = false;
+    private FrameLayout contentRoot;
+    private WindowInsetsCompat lastInsets;
+    private volatile boolean pageDark = false;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -157,14 +167,22 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        disableBarContrast();
 
-        FrameLayout root = new FrameLayout(this);
+        contentRoot = new FrameLayout(this);
         web = new WebView(this);
         web.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        root.addView(web);
-        setContentView(root);
+        contentRoot.addView(web);
+        setContentView(contentRoot);
+        ViewCompat.setOnApplyWindowInsetsListener(contentRoot, (v, insets) -> {
+            lastInsets = insets;
+            applyContentInsets();
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(contentRoot);
+        applySystemBars();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -252,6 +270,7 @@ public class MainActivity extends AppCompatActivity {
                 deliverShareIntent(getIntent());
                 if (pendingAuthQuery != null || pendingAuthError != null) deliverAuth();
                 deliverHash();
+                injectPageTheme();
             }
 
             @Override
@@ -288,6 +307,73 @@ public class MainActivity extends AppCompatActivity {
         handleHashIntent(getIntent());
     }
 
+    private void disableBarContrast() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Window window = getWindow();
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+    }
+
+    private boolean useDarkBars() {
+        return nativeCallActive || pageDark;
+    }
+
+    private void applySystemBars() {
+        if (contentRoot == null) return;
+        boolean dark = useDarkBars();
+        int color = dark ? BAR_DARK : BAR_LIGHT;
+        contentRoot.setBackgroundColor(color);
+        if (web != null) web.setBackgroundColor(color);
+
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // Konten berada di belakang bar; warna latar root mengikuti tema halaman.
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+        } else {
+            window.setStatusBarColor(color);
+            window.setNavigationBarColor(color);
+        }
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(!dark);
+            controller.setAppearanceLightNavigationBars(!dark);
+        }
+        applyContentInsets();
+    }
+
+    private void applyContentInsets() {
+        if (contentRoot == null) return;
+        WindowInsetsCompat insets = lastInsets;
+        if (insets == null) insets = ViewCompat.getRootWindowInsets(contentRoot);
+        int top = 0, bottom = 0;
+        if (insets != null) {
+            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            top = bars.top;
+            bottom = bars.bottom;
+        }
+        // Halaman biasa di-padding agar tidak tertutup bar. Saat panggilan,
+        // WebView tetap penuh dan inset diteruskan ke layar panggilan melalui JS.
+        contentRoot.setPadding(0, nativeCallActive ? 0 : top, 0, nativeCallActive ? 0 : bottom);
+        if (nativeCallActive && web != null) {
+            float density = getResources().getDisplayMetrics().density;
+            int cssTop = density > 0 ? Math.round(top / density) : top;
+            int cssBottom = density > 0 ? Math.round(bottom / density) : bottom;
+            web.evaluateJavascript("window.__withlisSetCallInsets&&window.__withlisSetCallInsets("
+                    + cssTop + "," + cssBottom + ")", null);
+        }
+    }
+
+    private void injectPageTheme() {
+        if (web == null) return;
+        try {
+            if (pageThemeScript == null) pageThemeScript = readAsset("page-theme.js");
+            web.evaluateJavascript(new String(pageThemeScript, StandardCharsets.UTF_8), null);
+        } catch (Exception ignored) {}
+    }
+
     private boolean hasCallPermission(String resource) {
         String permission = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
                 ? Manifest.permission.CAMERA : Manifest.permission.RECORD_AUDIO;
@@ -303,7 +389,11 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private byte[] readNativeCallScript() throws IOException {
-        try (InputStream in = getAssets().open("call.js");
+        return readAsset("call.js");
+    }
+
+    private byte[] readAsset(String name) throws IOException {
+        try (InputStream in = getAssets().open(name);
              ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             int count;
@@ -316,6 +406,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applySystemBars();
         if (updater != null) updater.check();
     }
 
@@ -524,17 +615,6 @@ public class MainActivity extends AppCompatActivity {
             updater.webReady();
         }
 
-        /* Nada dering/ringback dikendalikan native agar berhenti saat diangkat/ditutup. */
-        @JavascriptInterface
-        public void callSound(final String action) {
-            runOnUiThread(() -> {
-                if (callAudio == null) return;
-                if ("incoming".equals(action)) callAudio.startIncoming();
-                else if ("outgoing".equals(action)) callAudio.startOutgoing();
-                else callAudio.stopSound();
-            });
-        }
-
         @JavascriptInterface
         public void setSpeaker(final boolean on) {
             runOnUiThread(() -> { if (callAudio != null) callAudio.setSpeaker(on); });
@@ -542,12 +622,26 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void callEnded() {
-            runOnUiThread(() -> { if (callAudio != null) callAudio.endCall(); });
+            nativeCallActive = false;
+            runOnUiThread(() -> {
+                if (callAudio != null) callAudio.endCall();
+                applySystemBars();
+            });
         }
 
         @JavascriptInterface
         public void callActive(final boolean active) {
             nativeCallActive = active;
+            runOnUiThread(() -> {
+                if (active && callAudio != null) callAudio.beginCall();
+                applySystemBars();
+            });
+        }
+
+        @JavascriptInterface
+        public void setPageTheme(final boolean dark) {
+            pageDark = dark;
+            if (!nativeCallActive) runOnUiThread(MainActivity.this::applySystemBars);
         }
 
         /* Ikuti redirect link pendek (vm.tiktok.com, instagram.com/share/...).
