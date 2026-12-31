@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
@@ -102,6 +103,12 @@ public class MainActivity extends AppCompatActivity {
     private FrameLayout contentRoot;
     private WindowInsetsCompat lastInsets;
     private volatile boolean pageDark = false;
+    private volatile int pageBarColor = BAR_LIGHT;
+    private volatile boolean pageFullScreen = false;
+    private volatile View fullscreenView;
+    private volatile WebChromeClient.CustomViewCallback fullscreenCallback;
+    private int pageBarColorBeforeFullscreen = BAR_LIGHT;
+    private boolean pageDarkBeforeFullscreen = false;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -204,6 +211,22 @@ public class MainActivity extends AppCompatActivity {
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback) {
+                runOnUiThread(() -> showFullscreen(view, callback));
+            }
+
+            @Override
+            public void onShowCustomView(View view, int requestedOrientation,
+                    WebChromeClient.CustomViewCallback callback) {
+                onShowCustomView(view, callback);
+            }
+
+            @Override
+            public void onHideCustomView() {
+                runOnUiThread(MainActivity.this::hideFullscreen);
+            }
+
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> {
@@ -319,18 +342,27 @@ public class MainActivity extends AppCompatActivity {
         return nativeCallActive || pageDark;
     }
 
+    private boolean isDarkColor(int color) {
+        return (0.299 * Color.red(color) + 0.587 * Color.green(color)
+                + 0.114 * Color.blue(color)) < 128;
+    }
+
     private void applySystemBars() {
         if (contentRoot == null) return;
+        boolean call = nativeCallActive;
+        // Warna aktual dikirim dari halaman. Jangan lagi mengurungnya menjadi
+        // hanya dark/light karena itu yang menyebabkan strip hitam terpisah.
+        int color = call ? BAR_DARK : (pageBarColor | 0xFF000000);
         boolean dark = useDarkBars();
-        int color = dark ? BAR_DARK : BAR_LIGHT;
         contentRoot.setBackgroundColor(color);
         if (web != null) web.setBackgroundColor(color);
 
         Window window = getWindow();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // Konten berada di belakang bar; warna latar root mengikuti tema halaman.
+            // Status bar transparan mengikuti konten; navigation bar diberi
+            // warna yang sama agar tidak kembali hitam pada gesture navigation.
             window.setStatusBarColor(Color.TRANSPARENT);
-            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(color);
         } else {
             window.setStatusBarColor(color);
             window.setNavigationBarColor(color);
@@ -354,16 +386,63 @@ public class MainActivity extends AppCompatActivity {
             top = bars.top;
             bottom = bars.bottom;
         }
-        // Halaman biasa di-padding agar tidak tertutup bar. Saat panggilan,
-        // WebView tetap penuh dan inset diteruskan ke layar panggilan melalui JS.
-        contentRoot.setPadding(0, nativeCallActive ? 0 : top, 0, nativeCallActive ? 0 : bottom);
-        if (nativeCallActive && web != null) {
+        boolean full = nativeCallActive || pageFullScreen;
+        // Halaman biasa tetap di-padding. Pada full-screen konten berada di
+        // belakang bar dan inset diteruskan ke JS/custom view agar kontrol aman.
+        contentRoot.setPadding(0, full ? 0 : top, 0, full ? 0 : bottom);
+        if (fullscreenView != null) fullscreenView.setPadding(0, top, 0, bottom);
+        if (web != null) {
             float density = getResources().getDisplayMetrics().density;
             int cssTop = density > 0 ? Math.round(top / density) : top;
             int cssBottom = density > 0 ? Math.round(bottom / density) : bottom;
-            web.evaluateJavascript("window.__withlisSetCallInsets&&window.__withlisSetCallInsets("
-                    + cssTop + "," + cssBottom + ")", null);
+            if (nativeCallActive) {
+                web.evaluateJavascript("window.__withlisSetCallInsets&&window.__withlisSetCallInsets("
+                        + cssTop + "," + cssBottom + ")", null);
+            } else {
+                web.evaluateJavascript("window.__withlisSetPageInsets&&window.__withlisSetPageInsets("
+                        + cssTop + "," + cssBottom + "," + pageFullScreen + ")", null);
+            }
         }
+    }
+
+    private void showFullscreen(View view, WebChromeClient.CustomViewCallback callback) {
+        if (contentRoot == null || view == null) {
+            if (callback != null) callback.onCustomViewHidden();
+            return;
+        }
+        if (fullscreenView != null) {
+            if (callback != null) callback.onCustomViewHidden();
+            return;
+        }
+        pageBarColorBeforeFullscreen = pageBarColor;
+        pageDarkBeforeFullscreen = pageDark;
+        fullscreenView = view;
+        fullscreenCallback = callback;
+        pageFullScreen = true;
+        if (view.getBackground() instanceof ColorDrawable) {
+            pageBarColor = ((ColorDrawable) view.getBackground()).getColor();
+            pageDark = isDarkColor(pageBarColor);
+        }
+        contentRoot.addView(view, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        applySystemBars();
+    }
+
+    private void hideFullscreen() {
+        if (fullscreenView == null && fullscreenCallback == null) return;
+        View view = fullscreenView;
+        WebChromeClient.CustomViewCallback callback = fullscreenCallback;
+        fullscreenView = null;
+        fullscreenCallback = null;
+        pageFullScreen = false;
+        pageBarColor = pageBarColorBeforeFullscreen;
+        pageDark = pageDarkBeforeFullscreen;
+        if (view != null && contentRoot != null) contentRoot.removeView(view);
+        if (callback != null) {
+            try { callback.onCustomViewHidden(); } catch (Exception ignored) {}
+        }
+        injectPageTheme();
+        applySystemBars();
     }
 
     private void injectPageTheme() {
@@ -507,13 +586,30 @@ public class MainActivity extends AppCompatActivity {
             pendingCallRequest = null;
         }
         if (callAudio != null) callAudio.release();
+        if (fullscreenCallback != null) {
+            try { fullscreenCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+        }
+        if (fullscreenView != null && contentRoot != null) contentRoot.removeView(fullscreenView);
+        fullscreenView = null;
+        fullscreenCallback = null;
+        pageFullScreen = false;
         super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
+        if (fullscreenView != null) {
+            hideFullscreen();
+            return;
+        }
         if (nativeCallActive && web != null) {
             web.evaluateJavascript("window.__withlisEndCall&&window.__withlisEndCall()", null);
+            return;
+        }
+        if (pageFullScreen && web != null) {
+            web.evaluateJavascript("(function(){try{var e=document.fullscreenElement||" +
+                    "document.webkitFullscreenElement;if(e&&e.exitFullscreen)e.exitFullscreen();" +
+                    "else if(e&&e.webkitExitFullscreen)e.webkitExitFullscreen();}catch(e){}})();", null);
             return;
         }
         if (web != null && web.canGoBack()) {
@@ -640,7 +736,28 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void setPageTheme(final boolean dark) {
+            // Kompatibilitas dengan halaman lama yang hanya mengirim tema.
             pageDark = dark;
+            pageBarColor = dark ? BAR_DARK : BAR_LIGHT;
+            if (!nativeCallActive && fullscreenView == null) {
+                runOnUiThread(MainActivity.this::applySystemBars);
+            }
+        }
+
+        @JavascriptInterface
+        public void setPageBarColor(final String color, final boolean dark, final boolean fullScreen) {
+            // Custom view native adalah sumber warna saat video benar-benar
+            // full-screen; jangan tertimpa sinkronisasi halaman di belakangnya.
+            if (fullscreenView != null && !fullScreen) return;
+            int parsed;
+            try {
+                parsed = Color.parseColor(color);
+            } catch (Exception e) {
+                parsed = dark ? BAR_DARK : BAR_LIGHT;
+            }
+            pageBarColor = parsed | 0xFF000000;
+            pageDark = dark;
+            pageFullScreen = fullScreen || fullscreenView != null;
             if (!nativeCallActive) runOnUiThread(MainActivity.this::applySystemBars);
         }
 
