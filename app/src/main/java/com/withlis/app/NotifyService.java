@@ -101,7 +101,7 @@ public class NotifyService extends Service {
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_SOCIAL)
                     .setContentIntent(pi)
-                    .setColor(0xFFD24B6A)
+                    .setColor(0xFF8E5BB5)
                     .setWhen(System.currentTimeMillis())
                     .setShowWhen(true);
             NotificationManagerCompat.from(c).notify(id, b.build());
@@ -210,23 +210,45 @@ public class NotifyService extends Service {
 
         if (notifyOn) {
             if (dItems > 0) {
-                post(this, 2001, "Wishlist baru masuk 🎁",
+                post(this, 2001, "Wishlist baru",
                         "Pasanganmu menambah " + dItems + " wishlist baru.", "#/home");
             }
-            if (dNotes > 0) {
-                post(this, 2002, "Catatan baru 💬",
-                        "Ada " + dNotes + " catatan baru dari pasanganmu.", "#/home");
-            }
+            if (dNotes > 0) postChat(data);
             if (dSaved > 0) {
-                post(this, 2003, "Tabungan naik 💰",
+                post(this, 2003, "Tabungan bertambah",
                         "Patungan bertambah " + rupiah(dSaved) + ".", "#/patungan");
             }
             if (dDates > 0) {
-                post(this, 2004, "Tanggal spesial baru 📅",
+                post(this, 2004, "Tanggal spesial baru",
                         "Pasanganmu menambah " + dDates + " tanggal spesial.", "#/kita");
             }
         }
         sp.edit().putString("snap", snap.toString()).apply();
+    }
+
+    /* Seperti WA: judul = nama pengirim, isi = pesan terbarunya. */
+    private void postChat(String dataJson) {
+        String title = "Pesan baru", body = "Ada pesan baru dari pasanganmu", hash = "#/home";
+        try {
+            JSONObject d = new JSONObject(dataJson);
+            JSONArray it = d.optJSONArray("items");
+            long newest = 0;
+            for (int i = 0; it != null && i < it.length(); i++) {
+                JSONObject o = it.optJSONObject(i);
+                JSONArray ns = o == null ? null : o.optJSONArray("notes");
+                for (int j = 0; ns != null && j < ns.length(); j++) {
+                    JSONObject n = ns.optJSONObject(j);
+                    if (n == null || n.optLong("ts") <= newest) continue;
+                    newest = n.optLong("ts");
+                    body = n.optString("text", body);
+                    hash = "#/item/" + o.optString("id");
+                    JSONObject members = d.optJSONObject("members");
+                    JSONObject m = members == null ? null : members.optJSONObject(n.optString("uid"));
+                    if (m != null) title = m.optString("name", title);
+                }
+            }
+        } catch (Exception ignored) {}
+        post(this, 2002, title, body, hash);
     }
 
     private JSONObject snapshotOf(String dataJson) {
@@ -270,7 +292,7 @@ public class NotifyService extends Service {
             if (i > 0 && (len - i) % 3 == 0) b.append('.');
             b.append(s.charAt(i));
         }
-        return (n < 0 ? "-Rp " : "Rp ") + b.toString();
+        return (n < 0 ? "-" : "") + b.toString();
     }
 
     private String fetchRow(String baseUrl, String anonKey, String code) {

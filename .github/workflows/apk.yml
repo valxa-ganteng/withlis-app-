@@ -1,0 +1,35 @@
+name: Buat APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/checkout@v4
+        with:
+          repository: valxa-ganteng/withlis-
+          ref: main
+          path: web
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build
+        working-directory: app
+        run: bash ./gradlew assembleRelease --no-daemon
+      - name: Rilis
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk "withlis-v$VER.apk"
+          gh release create "v$VER" "withlis-v$VER.apk" --title "Withlis v$VER" --target "$GITHUB_SHA" \
+            || gh release upload "v$VER" "withlis-v$VER.apk" --clobber
