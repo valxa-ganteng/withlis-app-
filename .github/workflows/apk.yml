@@ -31,16 +31,17 @@ jobs:
       - name: Laporkan error build sementara
         if: always() && steps.build.outcome == 'failure'
         working-directory: app
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: 2
         run: |
           {
-            echo '```text'
-            tail -n 160 app/build-output.log
-            echo '```'
-          } > build-error.md
-          gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$(cat build-error.md)"
+            echo 'DIAGNOSTIC START'
+            pwd
+            ls -la
+            find . -maxdepth 4 -name 'build-output.log' -print
+            if [ -f app/build-output.log ]; then tail -n 120 app/build-output.log; fi
+          } | while IFS= read -r line; do
+            escaped=$(printf '%s' "$line" | sed 's/%/%25/g; s/\r/%0D/g')
+            printf '::error title=Withlis build diagnostic::%s\n' "$escaped"
+          done
       - name: Rilis
         if: github.ref == 'refs/heads/main'
         working-directory: app
