@@ -49,7 +49,17 @@ public class NotifyService extends Service {
     public static final String PREFS = "withlis_watch";
     public static final String CH_SERVICE = "withlis_service";
     public static final String CH_UPDATES = "withlis_updates";
-    private static final long INTERVAL_MS = 10000L;
+    /* Server Supabase Withlis — TIDAK diambil dari web / SharedPreferences,
+       supaya halaman tidak bisa menyuruh service ini membaca URL lain. */
+    public static final String SUPABASE_URL = "https://yurrdewwffpptssxjqba.supabase.co";
+    public static final String SUPABASE_KEY = "sb_publishable_EBf9F5GCr_j0x8bkj6m0hA_QxQ5wBZB";
+    /* Interval polling adaptif supaya hemat baterai + kuota Supabase:
+       cepat saat app baru dibuka / baru ada perubahan, lalu melambat. */
+    private static final long FAST_MS = 6000L;
+    private static final long SLOW_MS = 45000L;
+    private static final long NIGHT_MS = 300000L;    // jam 00.00–06.00 waktu HP
+    private static final long FAST_WINDOW_MS = 10 * 60000L;
+    private static volatile long lastActivity = 0L;
     private static final int ID_SERVICE = 1001;
 
     private HandlerThread thread;
@@ -74,6 +84,12 @@ public class NotifyService extends Service {
             upd.setVibrationPattern(new long[]{0, 140, 90, 140});
             nm.createNotificationChannel(upd);
         } catch (Exception ignored) {}
+    }
+
+    /* Dipanggil halaman (lewat watch/watchSnapshot) dan MainActivity.onResume:
+       sesaat setelahnya polling kembali rapat. */
+    public static void markActive() {
+        lastActivity = android.os.SystemClock.elapsedRealtime();
     }
 
     public static boolean canNotify(Context c) {
@@ -184,6 +200,11 @@ public class NotifyService extends Service {
             thread.start();
             handler = new Handler(thread.getLooper());
             handler.post(pollTask);
+        } else if (handler != null) {
+            // ada sinyal baru (app dibuka / config berubah) -> segera cek
+            markActive();
+            handler.removeCallbacks(pollTask);
+            handler.post(pollTask);
         }
         return START_STICKY;
     }
@@ -192,10 +213,20 @@ public class NotifyService extends Service {
         @Override
         public void run() {
             if (!running) return;
-            try { pollOnce(); } catch (Exception ignored) {}
-            if (running && handler != null) handler.postDelayed(this, INTERVAL_MS);
+            boolean changed = false;
+            try { changed = pollOnce(); } catch (Exception ignored) {}
+            if (running && handler != null) handler.postDelayed(this, nextInterval(changed));
         }
     };
+
+    private static long nextInterval(boolean justChanged) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (justChanged) lastActivity = now;
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        if (hour >= 0 && hour < 6) return NIGHT_MS;
+        if (now - lastActivity < FAST_WINDOW_MS) return FAST_MS;
+        return SLOW_MS;
+    }
 
     @Override
     public void onDestroy() {
@@ -210,30 +241,29 @@ public class NotifyService extends Service {
 
     /* ---------- polling + diff ---------- */
 
-    private void pollOnce() {
+    /* true kalau ada perubahan data (dipakai untuk interval adaptif). */
+    private boolean pollOnce() {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         String code = sp.getString("code", "");
-        String url = sp.getString("url", "");
-        String key = sp.getString("key", "");
         boolean notifyOn = sp.getBoolean("notify", true);
-        if (code == null || code.isEmpty() || url == null || url.isEmpty() || key == null || key.isEmpty()) {
+        if (code == null || code.isEmpty()) {
             stopSelf();
-            return;
+            return false;
         }
 
-        String data = fetchRow(url, key, code);
-        if (data == null) return; // gagal jaringan — coba lagi nanti
+        String data = fetchRow(SUPABASE_URL, SUPABASE_KEY, code);
+        if (data == null) return false; // gagal jaringan — coba lagi nanti
 
         JSONObject snap = snapshotOf(data);
         String prevRaw = sp.getString("snap", "");
         if (prevRaw == null || prevRaw.isEmpty()) {
             sp.edit().putString("snap", snap.toString()).apply();
-            return; // baseline pertama, jangan notifikasi
+            return false; // baseline pertama, jangan notifikasi
         }
 
         JSONObject prev;
         try { prev = new JSONObject(prevRaw); } catch (Exception e) { prev = null; }
-        if (prev == null) { sp.edit().putString("snap", snap.toString()).apply(); return; }
+        if (prev == null) { sp.edit().putString("snap", snap.toString()).apply(); return false; }
 
         int dItems = snap.optInt("items") - prev.optInt("items");
         int dNotes = snap.optInt("notes") - prev.optInt("notes");
@@ -256,6 +286,7 @@ public class NotifyService extends Service {
             }
         }
         sp.edit().putString("snap", snap.toString()).apply();
+        return dItems != 0 || dNotes != 0 || dSaved != 0 || dDates != 0;
     }
 
     /* Seperti WA: judul = nama pengirim, isi = pesan terbarunya. */

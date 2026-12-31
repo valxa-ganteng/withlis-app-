@@ -50,6 +50,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -110,6 +111,15 @@ public class MainActivity extends AppCompatActivity {
     private volatile WebChromeClient.CustomViewCallback fullscreenCallback;
     private int pageBarColorBeforeFullscreen = BAR_LIGHT;
     private boolean pageDarkBeforeFullscreen = false;
+    /* Warna latar halaman di tepi atas / bawah (#bg). System bar memakai
+       warna ini supaya menyatu dengan latar, bukan warna solid --app-bg. */
+    private volatile int pageBgTop = BAR_LIGHT;
+    private volatile int pageBgBottom = BAR_LIGHT;
+    private int pageBgTopBeforeFullscreen = BAR_LIGHT;
+    private int pageBgBottomBeforeFullscreen = BAR_LIGHT;
+    /* Sidik latar halaman terakhir (origin): hanya origin ini yang boleh
+       memanggil jembatan WithlisNative. */
+    private volatile String trustedOrigin = null;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -197,14 +207,17 @@ public class MainActivity extends AppCompatActivity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(true);
+        // cukup file:///android_asset/www/ (intrinsik diizinkan WebView bila
+        // allowFileAccess=false); file:///sdcard dsb tidak boleh dibaca halaman.
+        s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
         // halaman dimuat dari file:// → API https tetap boleh
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        // halaman file:// tetap boleh memanggil API https; http:// ditolak
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         updater = new Updater(this, web);
@@ -232,7 +245,7 @@ public class MainActivity extends AppCompatActivity {
             public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> {
                     String origin = String.valueOf(request.getOrigin());
-                    boolean ours = origin.startsWith("file:") || origin.startsWith("https://valxa-ganteng.github.io");
+                    boolean ours = isTrustedOrigin(origin);
                     List<String> resources = new ArrayList<>();
                     for (String resource : request.getResources()) {
                         if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)
@@ -267,24 +280,30 @@ public class MainActivity extends AppCompatActivity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                String url = request.getUrl().toString();
-                if (url.startsWith("file:///android_asset/www/") || updater.isUpdateUrl(url)) {
-                    return false;
-                }
-                if (url.startsWith("https://valxa-ganteng.github.io/withlis-/")) {
-                    return false;
-                }
-                // link keluar (Maps, TikTok, dll) → buka di browser/ aplikasi lain
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                } catch (Exception ignored) {}
+                String url = request.getUrl() == null ? "" : request.getUrl().toString();
+                if (isTrustedUrl(url)) return false;
+                // link keluar (Maps, TikTok, dll) → buka di browser/aplikasi lain,
+                // tidak pernah dimuat di WebView (skema selain http/https ditolak)
+                openExternal(url);
                 return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(v, url, favicon);
+                // halaman lain (link keluar yang sempat dimuat) tidak pernah
+                // boleh memakai jembatan native; halaman Withlis set lagi saat load.
+                if (!isTrustedUrl(url)) {
+                    trustedOrigin = null;
+                    pageReady = false;
+                }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                pageReady = true;
+                trustedOrigin = isTrustedUrl(url) ? originKey(Uri.parse(url)) : null;
+                pageReady = trustedOrigin != null;
                 webLoading = false;
                 if (pendingShare != null) {
                     String p = pendingShare;
@@ -359,18 +378,23 @@ public class MainActivity extends AppCompatActivity {
         if (web != null) web.setBackgroundColor(color);
 
         Window window = getWindow();
-        // Kedua bar diberi warna eksplisit agar tidak jatuh ke warna default
-        // Android saat root WebView transparan atau gesture navigation aktif.
-        window.setStatusBarColor(color);
-        window.setNavigationBarColor(color);
+        // Bar atas / bawah memakai warna rata-rata latar (#bg) supaya menyatu
+        // dengan latar halaman, bukan warna solid --app-bg yang terlihat putih.
+        int topColor = barTopColor();
+        int bottomColor = barBottomColor();
+        window.setStatusBarColor(topColor);
+        window.setNavigationBarColor(bottomColor);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setNavigationBarDividerColor(Color.TRANSPARENT);
         }
         WindowInsetsControllerCompat controller =
                 WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
-            controller.setAppearanceLightStatusBars(!dark);
-            controller.setAppearanceLightNavigationBars(!dark);
+            // ikon mengikuti warna bar yang benar-benar dipakai (warna latar)
+            boolean lightStatusIcons = call || isDarkColor(topColor);
+            boolean lightNavIcons = call || isDarkColor(bottomColor);
+            controller.setAppearanceLightStatusBars(!lightStatusIcons);
+            controller.setAppearanceLightNavigationBars(!lightNavIcons);
             boolean immersive = nativeCallActive || pageFullScreen;
             if (immersive && !systemBarsHidden) {
                 controller.setSystemBarsBehavior(
@@ -434,12 +458,17 @@ public class MainActivity extends AppCompatActivity {
         }
         pageBarColorBeforeFullscreen = pageBarColor;
         pageDarkBeforeFullscreen = pageDark;
+        pageBgTopBeforeFullscreen = pageBgTop;
+        pageBgBottomBeforeFullscreen = pageBgBottom;
         fullscreenView = view;
         fullscreenCallback = callback;
         pageFullScreen = true;
         if (view.getBackground() instanceof ColorDrawable) {
-            pageBarColor = ((ColorDrawable) view.getBackground()).getColor();
-            pageDark = isDarkColor(pageBarColor);
+            int bg = ((ColorDrawable) view.getBackground()).getColor();
+            pageBarColor = bg;
+            pageBgTop = bg;
+            pageBgBottom = bg;
+            pageDark = isDarkColor(bg);
         }
         contentRoot.addView(view, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -455,6 +484,8 @@ public class MainActivity extends AppCompatActivity {
         pageFullScreen = false;
         pageBarColor = pageBarColorBeforeFullscreen;
         pageDark = pageDarkBeforeFullscreen;
+        pageBgTop = pageBgTopBeforeFullscreen;
+        pageBgBottom = pageBgBottomBeforeFullscreen;
         if (view != null && contentRoot != null) contentRoot.removeView(view);
         if (callback != null) {
             try { callback.onCustomViewHidden(); } catch (Exception ignored) {}
@@ -469,6 +500,91 @@ public class MainActivity extends AppCompatActivity {
             if (pageThemeScript == null) pageThemeScript = readAsset("page-theme.js");
             web.evaluateJavascript(new String(pageThemeScript, StandardCharsets.UTF_8), null);
         } catch (Exception ignored) {}
+    }
+
+    /* ---------- origin yang diizinkan ---------- */
+    private static final String WEB_BASE = "https://valxa-ganteng.github.io/withlis-/";
+    private static final String ASSET_BASE = "file:///android_asset/www/";
+
+    private String updatedRoot() {
+        return Uri.fromFile(getFilesDir()).toString() + "/web-";
+    }
+
+    /* Origin (scheme+authority) untuk pengecekan, atau null kalau tidak dikenal. */
+    private String originOf(Uri u) {
+        if (u == null) return null;
+        String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+        if ("file".equals(sc)) {
+            String p = u.getPath();
+            if (p == null) return null;
+            if (p.startsWith("/android_asset/www/")) return ASSET_BASE;
+            if (p.startsWith(updatedRoot().substring("file://".length()))) return updatedRoot();
+            return null;
+        }
+        String host = u.getHost();
+        if (host == null) return null;
+        String port = u.getPort() > 0 ? ":" + u.getPort() : "";
+        return sc + "://" + host.toLowerCase() + port;
+    }
+
+    /* Origin lengkap (dengan path untuk file, supaya folder web-123 terisolasi). */
+    private String originKey(Uri u) {
+        String o = originOf(u);
+        if (o == null) return null;
+        if (o.equals(ASSET_BASE)) return ASSET_BASE;
+        if (o.equals(updatedRoot())) {
+            String p = u.getPath();
+            if (p == null) return null;
+            String rest = p.substring("/web-".length());
+            int i = rest.indexOf('/');
+            return i > 0 ? updatedRoot() + rest.substring(0, i) + "/" : null;
+        }
+        return o;
+    }
+
+    private boolean isTrustedUrl(String url) {
+        if (url == null) return false;
+        if (url.startsWith(ASSET_BASE)) return true;
+        if (url.startsWith(updatedRoot())) {
+            try { return originKey(Uri.parse(url)) != null; } catch (Exception e) { return false; }
+        }
+        return url.startsWith(WEB_BASE);
+    }
+
+    private boolean isTrustedOrigin(String origin) {
+        if (origin == null) return false;
+        // WebView mengirim origin "file://" untuk halaman yang dimuat dari file.
+        if (origin.equals("file://") || origin.startsWith(ASSET_BASE) || origin.startsWith(updatedRoot())) return true;
+        return origin.equals("https://valxa-ganteng.github.io");
+    }
+
+    /* Link eksternal: hanya web (http/https), buka di app lain. */
+    private void openExternal(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+            if (!sc.equals("https") && !sc.equals("http")) return; // mis. intent:, javascript: -> tolak
+            Intent ext = new Intent(Intent.ACTION_VIEW, u);
+            ext.addCategory(Intent.CATEGORY_BROWSABLE);
+            startActivity(ext);
+        } catch (Exception ignored) {}
+    }
+
+    /* true hanya kalau pemanggil JS berasal dari halaman Withlis yang sedang aktif. */
+    private boolean calledFromPage() {
+        String t = trustedOrigin;
+        if (t == null || web == null) return false;
+        String cur = null;
+        try { cur = originKey(Uri.parse(web.getUrl())); } catch (Exception ignored) {}
+        return cur != null && cur.equals(t);
+    }
+
+    private int barTopColor() {
+        return nativeCallActive ? BAR_DARK : (pageBgTop | 0xFF000000);
+    }
+
+    private int barBottomColor() {
+        return nativeCallActive ? BAR_DARK : (pageBgBottom | 0xFF000000);
     }
 
     private boolean hasCallPermission(String resource) {
@@ -758,6 +874,7 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void setPageTheme(final boolean dark) {
+            if (!calledFromPage()) return;
             // Kompatibilitas dengan halaman lama yang hanya mengirim tema.
             pageDark = dark;
             pageBarColor = dark ? BAR_DARK : BAR_LIGHT;
@@ -768,6 +885,13 @@ public class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void setPageBarColor(final String color, final boolean dark, final boolean fullScreen) {
+            setPageBarColor(color, dark, fullScreen, null, null);
+        }
+
+        @JavascriptInterface
+        public void setPageBarColor(final String color, final boolean dark, final boolean fullScreen,
+                final String bgTopColor, final String bgBottomColor) {
+            if (!calledFromPage()) return;
             // Custom view native adalah sumber warna saat video benar-benar
             // full-screen; jangan tertimpa sinkronisasi halaman di belakangnya.
             if (fullscreenView != null && !fullScreen) return;
@@ -779,6 +903,11 @@ public class MainActivity extends AppCompatActivity {
             }
             pageBarColor = parsed | 0xFF000000;
             pageDark = dark;
+            int top = parsed, bottom = parsed;
+            try { if (bgTopColor != null) top = Color.parseColor(bgTopColor); } catch (Exception ignored) {}
+            try { if (bgBottomColor != null) bottom = Color.parseColor(bgBottomColor); } catch (Exception ignored) {}
+            pageBgTop = top | 0xFF000000;
+            pageBgBottom = bottom | 0xFF000000;
             pageFullScreen = fullScreen || fullscreenView != null;
             if (!nativeCallActive) runOnUiThread(MainActivity.this::applySystemBars);
         }
@@ -787,6 +916,7 @@ public class MainActivity extends AppCompatActivity {
            Hasil dikirim balik ke JS: window.__withlisResolve(finalUrl). */
         @JavascriptInterface
         public void resolveUrl(final String url, final String cbId) {
+            if (!calledFromPage() || url == null || !(url.startsWith("https://") || url.startsWith("http://"))) return;
             new Thread(() -> {
                 String finalUrl = url;
                 try {
@@ -852,8 +982,13 @@ public class MainActivity extends AppCompatActivity {
         /* Buka link di browser luar (dipakai tombol "Buka di Google Maps"). */
         @JavascriptInterface
         public void openExternal(final String url) {
+            if (!calledFromPage()) return;
             runOnUiThread(() -> {
                 try {
+                    String sc = Uri.parse(url).getScheme();
+                    if (url == null) return;
+                    if (sc == null || !(sc.toLowerCase().startsWith("https") || sc.toLowerCase().startsWith("http")
+                            || sc.startsWith("mailto") || sc.startsWith("tel"))) return;
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
                 } catch (Exception ignored) {}
             });
@@ -940,13 +1075,22 @@ public class MainActivity extends AppCompatActivity {
         /* Simpan konfigurasi pemantau + nyalakan service latar belakang. */
         @JavascriptInterface
         public void watch(final String code, final String url, final String key, final String notifyOn) {
+            if (!calledFromPage()) return;
             try {
-                getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit()
-                        .putString("code", code == null ? "" : code)
-                        .putString("url", url == null ? "" : url)
-                        .putString("key", key == null ? "" : key)
-                        .putBoolean("notify", !"0".equals(notifyOn))
-                        .apply();
+                // url & key dari halaman DIABAIKAN: server selalu server Withlis.
+                // (parameter tetap ada supaya halaman lama tidak error)
+                String c = code == null ? "" : code.trim();
+                if (c.length() > 64) c = c.substring(0, 64);
+                SharedPreferences.Editor ed = getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit();
+                //noinspection ResultOfMethodCallIgnored
+                ed.remove("url").remove("key");
+                if (c.isEmpty()) {
+                    // kode kosong = berhenti memantau, jangan nyalakan service
+                    ed.remove("code").remove("snap").apply();
+                    stopService(new Intent(MainActivity.this, NotifyService.class));
+                    return;
+                }
+                ed.putString("code", c).putBoolean("notify", !"0".equals(notifyOn)).apply();
                 startWatch();
             } catch (Exception ignored) {}
         }
@@ -963,6 +1107,7 @@ public class MainActivity extends AppCompatActivity {
            memicu notifikasi). Format: {"items":n,"notes":n,"saved":n,"dates":n} */
         @JavascriptInterface
         public void watchSnapshot(final String json) {
+            if (!calledFromPage()) return;
             try {
                 getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit()
                         .putString("snap", json == null ? "" : json).apply();

@@ -1,3 +1,6 @@
+import java.util.Properties
+import java.io.File
+
 plugins {
     id("com.android.application")
 }
@@ -11,16 +14,31 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 372
-        versionName = "3.7.2"
+        versionCode = 800
+        versionName = "8.0"
     }
 
     signingConfigs {
         create("release") {
-            storeFile = file("../withlis-release.jks")
-            storePassword = System.getenv("WITHLIS_STORE_PASS") ?: "withlis2026"
-            keyAlias = "withlis"
-            keyPassword = System.getenv("WITHLIS_KEY_PASS") ?: "withlis2026"
+            // Kredensial TIDAK disimpan di repo.
+            // Prioritas: env var (CI / shell) -> ~/.withlis/keystore.properties (lokal).
+            val ksProps = Properties()
+            val propFile = File(System.getenv("WITHLIS_KEYSTORE_PROPERTIES")
+                ?: ("${System.getProperty("user.home")}/.withlis/keystore.properties"))
+            if (propFile.isFile) propFile.inputStream().use { ksProps.load(it) }
+
+            fun cred(env: String, prop: String, fallback: String? = null): String {
+                val v = System.getenv(env) ?: ksProps.getProperty(prop) ?: fallback
+                return v ?: error("$env / $prop belum diset (lihat README Withlis v8)")
+            }
+
+            val storedPath = cred("WITHLIS_STORE_FILE", "storeFile")
+            // path relatif di keystore.properties dihitung dari folder file itu sendiri
+            storeFile = File(storedPath).takeIf { it.isAbsolute }
+                ?: File(propFile.absoluteFile.parentFile, storedPath)
+            storePassword = cred("WITHLIS_STORE_PASS", "storePassword")
+            keyAlias = cred("WITHLIS_KEY_ALIAS", "keyAlias", "withlis")
+            keyPassword = cred("WITHLIS_KEY_PASS", "keyPassword")
         }
     }
 
@@ -44,7 +62,7 @@ android {
     }
 }
 
-/* Bundel web (PWA Withlis) ikut打进 APK supaya app berfungsi penuh
+/* Bundel web (PWA Withlis) ikut dibundel ke APK supaya app berfungsi penuh
    walau GitHub Pages belum ter-deploy versi terbaru.
    Sumber: ../web (repo PWA). Otomatis disinkronkan tiap build. */
 val webSource = rootProject.file("../web")

@@ -16,3 +16,8 @@ captures/
 
 # bundel web hasil sync (dibuat otomatis oleh task syncWebAssets)
 app/src/main/assets/www/
+
+# kredensial signing — JANGAN pernah di-commit
+*.jks
+*.keystore
+keystore.properties

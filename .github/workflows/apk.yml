@@ -21,8 +21,23 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Siapkan keystore dari GitHub Secrets
+        env:
+          KS_B64: ${{ secrets.WITHLIS_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::error::Secret WITHLIS_KEYSTORE_B64 belum diset (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/ks"
+          printf '%s' "$KS_B64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/ks/withlis-release-v2.jks"
+          echo "WITHLIS_STORE_FILE=$RUNNER_TEMP/ks/withlis-release-v2.jks" >> "$GITHUB_ENV"
       - name: Build
         working-directory: app
+        env:
+          WITHLIS_STORE_PASS: ${{ secrets.WITHLIS_STORE_PASS }}
+          WITHLIS_KEY_PASS: ${{ secrets.WITHLIS_KEY_PASS }}
+          WITHLIS_KEY_ALIAS: withlis
         run: bash ./gradlew assembleRelease --no-daemon
       - name: Rilis
         if: github.ref == 'refs/heads/main'
