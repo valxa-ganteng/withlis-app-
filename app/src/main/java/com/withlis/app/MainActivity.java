@@ -16,6 +16,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -31,11 +32,15 @@ import java.net.URL;
 
 public class MainActivity extends AppCompatActivity {
 
-    /* Aplikasi web dimuat dari sini. Bisa diganti ke file lokal (assets/www)
-       dengan mengubah WEB_URL menjadi "file:///android_asset/www/index.html". */
-    private static final String WEB_URL = "https://valxa-ganteng.github.io/withlis-/index.html";
+    /* Aplikasi web dimuat dari bundel lokal (assets/www) supaya app tetap
+       berfungsi penuh walau GitHub Pages belum ter-deploy versi terbaru.
+       Fallback ke situs online kalau bundel lokal tidak ada. */
+    private static final String LOCAL_URL = "file:///android_asset/www/index.html";
+    private static final String REMOTE_URL = "https://valxa-ganteng.github.io/withlis-/index.html";
 
     private WebView web;
+    private boolean pageReady = false;
+    private String pendingShare = null;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -58,13 +63,14 @@ public class MainActivity extends AppCompatActivity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setAllowFileAccess(false);
+        s.setAllowFileAccess(true);
         s.setAllowContentAccess(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        // halaman dimuat dari file:// → API https tetap boleh
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
@@ -74,6 +80,9 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
+                if (url.startsWith("file:///android_asset/www/")) {
+                    return false;
+                }
                 if (url.startsWith("https://valxa-ganteng.github.io/withlis-/")) {
                     return false;
                 }
@@ -87,6 +96,12 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                pageReady = true;
+                if (pendingShare != null) {
+                    String p = pendingShare;
+                    pendingShare = null;
+                    sendShare(p);
+                }
                 deliverShareIntent(getIntent());
             }
         });
@@ -94,7 +109,7 @@ public class MainActivity extends AppCompatActivity {
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
-            web.loadUrl(WEB_URL);
+            web.loadUrl(hasLocalBundle() ? LOCAL_URL : REMOTE_URL);
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -140,11 +155,39 @@ public class MainActivity extends AppCompatActivity {
         if (text == null) text = intent.getStringExtra(Intent.EXTRA_SUBJECT);
         if (text == null) return;
 
-        final String payload = text;
-        String js = "(function(){try{localStorage.setItem('withlis.share.pending'," +
-                jsString(payload) + ");}catch(e){}" +
-                "if(window.WithlisOnShare){try{window.WithlisOnShare(" + jsString(payload) + ");}catch(e){}}})();";
-        if (web != null) web.evaluateJavascript(js, null);
+        // sudah diproses → jangan kirim dua kali saat onPageFinished berikutnya
+        intent.setAction(null);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+
+        if (web == null) return;
+        if (!pageReady) {
+            // halaman belum siap → tahan, kirim saat onPageFinished
+            pendingShare = text;
+            return;
+        }
+        sendShare(text);
+    }
+
+    private void sendShare(final String payload) {
+        if (web == null || payload == null) return;
+        String js = "(function(){if(window.WithlisOnShare){try{window.WithlisOnShare(" + jsString(payload) + ");}catch(e){}}})();";
+        web.evaluateJavascript(js, null);
+    }
+
+    /* True kalau bundel web ikut打进 APK (assets/www). */
+    private boolean hasLocalBundle() {
+        try (java.io.InputStream in = getAssets().open("www/index.html")) {
+            return in != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /* Dipanggil dari JS setelah link share berhasil disimpan (toast native). */
+    private void nativeToast(final String msg) {
+        runOnUiThread(() -> {
+            try { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show(); } catch (Exception ignored) {}
+        });
     }
 
     private static String jsString(String s) {
@@ -218,6 +261,20 @@ public class MainActivity extends AppCompatActivity {
                 if (web == null) return;
                 String hash = "add".equals(action) ? "#/tambah" : "#/home";
                 web.evaluateJavascript("location.hash=" + jsString(hash) + ";", null);
+            });
+        }
+
+        /* Toast native (dipakai setelah share link tersimpan). */
+        @JavascriptInterface
+        public void toast(String msg) {
+            if (msg != null && !msg.isEmpty()) nativeToast(msg);
+        }
+
+        /* Konfirmasi share selesai → balik ke home (toast sudah dari JS). */
+        @JavascriptInterface
+        public void shareDone(String title) {
+            runOnUiThread(() -> {
+                if (web != null) web.evaluateJavascript("try{location.hash='#/home';}catch(e){}", null);
             });
         }
 

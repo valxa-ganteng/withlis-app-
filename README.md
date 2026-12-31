@@ -1,11 +1,16 @@
 # Withlis — Android App (WebView shell)
 
 Aplikasi Android resmi untuk **Withlis** — bucket list berdua. Shell WebView tipis yang
-memuat PWA Withlis (`https://valxa-ganteng.github.io/withlis-/`) plus jembatan native:
+memuat PWA Withlis (bundel lokal `assets/www`, hasil build) plus jembatan native:
 
 - **Share intent** — terima link dari menu *Bagikan* TikTok / Instagram / YouTube / Maps
-  (`ACTION_SEND`, `text/plain` + `image/*`) → langsung masuk form **Tambah** dan
-  di-parse otomatis (`window.WithlisOnShare` / `localStorage["withlis.share.pending"]`).
+  (`ACTION_SEND`, `text/plain` + `image/*`) → langsung masuk form **Tambah**, di-parse
+  otomatis, lalu **diparse & disimpan sendiri** (judul, caption, video bersih, lokasi).
+  Link yang sama tidak disimpan dua kali.
+- **Toast native + kembali ke home** — `WithlisNative.toast(msg)` dan
+  `WithlisNative.shareDone(title)` dipakai web setelah share berhasil.
+- **Share aman** — intent ditahan sampai halaman web siap (`pageReady`), lalu dikirim
+  tepat satu kali (`intent.setAction(null)` setelah diproses).
 - **Resolve link pendek** — `WithlisNative.resolveUrl(url, cbId)` mengikuti redirect
   (`vm.tiktok.com`, `instagram.com/share/...`) lalu callback `window.__withlisResolve`.
 - **Widget** — `WithlisNative.updateWidget(json)` menyimpan ringkasan wishlist untuk
@@ -13,7 +18,7 @@ memuat PWA Withlis (`https://valxa-ganteng.github.io/withlis-/`) plus jembatan n
 - **Ikon** — foto berdua (dari `assets/icon-512.png` + `icon-maskable-1024.png`) di semua
   densitas `mipmap-*` + adaptive icon (`mipmap-anydpi-v26`).
 
-Versi: **v2.3** (versionCode `230`, versionName `2.3`), minSdk 24, targetSdk 34.
+Versi: **v2.4** (versionCode `240`, versionName `2.4`), minSdk 24, targetSdk 34.
 
 ## Build
 
@@ -24,6 +29,18 @@ export ANDROID_HOME=/opt/android-sdk
 ./gradlew assembleRelease
 # → app/build/outputs/apk/release/app-release.apk
 ```
+
+### Bundel web di dalam APK
+
+PWA Withlis (folder `../web`) **otomatis disalin** ke `app/src/main/assets/www/`
+setiap build (task Gradle `syncWebAssets`). App memuat `file:///android_asset/www/index.html`
+dan jatuh ke situs GitHub Pages hanya kalau bundel lokal tidak ada.
+
+Artinya: rilis APK selalu berisi versi web terbaru, tanpa menunggu deploy GitHub Pages.
+Kalau web-nya diubah, rebuild APK (`./gradlew assembleRelease`) — tidak perlu push dulu.
+
+Catatan: service worker hanya aktif diorigin `http(s)`, jadi di dalam APK (origin `file://`)
+cache offline ditangani oleh WebView, bukan service worker.
 
 Debug build: `./gradlew assembleDebug`.
 

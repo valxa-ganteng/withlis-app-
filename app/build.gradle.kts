@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
 }
 
+
 android {
     namespace = "com.withlis.app"
     compileSdk = 34
@@ -10,8 +11,8 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 230
-        versionName = "2.3"
+        versionCode = 240
+        versionName = "2.4"
     }
 
     signingConfigs {
@@ -42,6 +43,25 @@ android {
         resources.excludes += setOf("META-INF/*.kotlin_module")
     }
 }
+
+/* Bundel web (PWA Withlis) ikut打进 APK supaya app berfungsi penuh
+   walau GitHub Pages belum ter-deploy versi terbaru.
+   Sumber: ../web (repo PWA). Otomatis disinkronkan tiap build. */
+val webSource = rootProject.file("../web")
+val webDest = layout.projectDirectory.dir("src/main/assets/www")
+val syncWebAssets by tasks.registering(Copy::class) {
+    from(webSource) {
+        exclude("**/.git/**", "**/node_modules/**", "**/.codebuddy/**", "**/.DS_Store")
+    }
+    into(webDest)
+}
+
+android.sourceSets.getByName("main") {
+    assets.srcDirs("src/main/assets")
+}
+
+// bundel web selalu ikut ter-build
+tasks.named("preBuild").configure { dependsOn(syncWebAssets) }
 
 dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")

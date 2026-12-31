@@ -13,3 +13,6 @@ captures/
 *.dex
 *.class
 .DS_Store
+
+# bundel web hasil sync (dibuat otomatis oleh task syncWebAssets)
+app/src/main/assets/www/
