@@ -2,13 +2,21 @@ package com.withlis.app;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -55,6 +63,63 @@ public class MainActivity extends AppCompatActivity {
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
+
+    private final ActivityResultLauncher<String> locationPerm =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted) readLocation();
+                else sendLocation(null);
+            });
+
+    /* Lokasi kasar untuk latar "Ikut Cuaca". Hasil: window.__withlisLocation(lat, lon). */
+    @SuppressLint("MissingPermission")
+    private void readLocation() {
+        try {
+            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            Location best = null;
+            for (String p : lm.getProviders(true)) {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            }
+            if (best != null && System.currentTimeMillis() - best.getTime() < 30 * 60000) {
+                sendLocation(best);
+                return;
+            }
+            final Location old = best;
+            if (!lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                sendLocation(old);
+                return;
+            }
+            final Handler h = new Handler(Looper.getMainLooper());
+            final LocationListener[] once = new LocationListener[1];
+            final Runnable timeout = () -> {
+                lm.removeUpdates(once[0]);
+                sendLocation(old);
+            };
+            once[0] = new LocationListener() {
+                @Override public void onLocationChanged(Location l) {
+                    h.removeCallbacks(timeout);
+                    lm.removeUpdates(this);
+                    sendLocation(l);
+                }
+                @Override public void onStatusChanged(String p, int s, Bundle b) {}
+                @Override public void onProviderEnabled(String p) {}
+                @Override public void onProviderDisabled(String p) {}
+            };
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0, 0, once[0], Looper.getMainLooper());
+            h.postDelayed(timeout, 12000);
+        } catch (Exception e) {
+            sendLocation(null);
+        }
+    }
+
+    private void sendLocation(Location l) {
+        if (web == null) return;
+        String args = l == null ? "null,null" : l.getLatitude() + "," + l.getLongitude();
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript(
+                    "window.__withlisLocation&&window.__withlisLocation(" + args + ")", null);
+        });
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -295,6 +360,13 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    private void openAppSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception ignored) {}
+    }
+
     private static String jsString(String s) {
         if (s == null) return "\"\"";
         StringBuilder b = new StringBuilder("\"");
@@ -414,6 +486,49 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS);
                 } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void requestLocation() {
+            runOnUiThread(() -> {
+                if (ContextCompat.checkSelfPermission(MainActivity.this,
+                        Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    readLocation();
+                } else {
+                    locationPerm.launch(Manifest.permission.ACCESS_COARSE_LOCATION);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean batteryExempt() {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        }
+
+        @SuppressLint("BatteryLife")
+        @JavascriptInterface
+        public void requestBatteryExempt() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = batteryExempt()
+                            ? new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            : new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:" + getPackageName()));
+                    startActivity(i);
+                } catch (Exception e) { openAppSettings(); }
+            });
+        }
+
+        /* Layar "Mulai otomatis" MIUI; HP lain jatuh ke info aplikasi. */
+        @JavascriptInterface
+        public void openAutostart() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent().setComponent(new ComponentName("com.miui.securitycenter",
+                            "com.miui.permcenter.autostart.AutoStartManagementActivity")));
+                } catch (Exception e) { openAppSettings(); }
             });
         }
 
