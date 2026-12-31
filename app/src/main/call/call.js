@@ -290,8 +290,12 @@
   }
   function fail(c, e) {
     if (call !== c) return;
-    var message = e && e.name === "NotAllowedError" ? "Izinkan mikrofon dan kamera dulu" :
-      e && e.name === "NotFoundError" ? "Kamera atau mikrofon tidak ditemukan" : "Telepon tidak bisa dimulai";
+    var nm = e && e.name;
+    var message = nm === "NotAllowedError" || nm === "SecurityError"
+        ? "Izin mikrofon/kamera belum diberikan — cek Pengaturan HP → Izin"
+      : nm === "NotFoundError" ? "Kamera atau mikrofon tidak ditemukan"
+      : nm === "NotReadableError" ? "Kamera atau mikrofon sedang dipakai aplikasi lain"
+      : "Telepon tidak bisa dimulai";
     hangup(message);
   }
   function hangup(message) {

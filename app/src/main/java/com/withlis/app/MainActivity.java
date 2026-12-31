@@ -215,6 +215,10 @@ public class MainActivity extends AppCompatActivity {
         s.setUseWideViewPort(true);
         s.setSupportZoom(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
+        // gulir tetap terasa normal di layar panjang (patungan/detail)
+        web.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
         // halaman dimuat dari file:// → API https tetap boleh
         // halaman file:// tetap boleh memanggil API https; http:// ditolak
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
@@ -551,10 +555,14 @@ public class MainActivity extends AppCompatActivity {
         return url.startsWith(WEB_BASE);
     }
 
+    /* Origin yang boleh memakai kamera/mikrofon lewat WebRTC. Hanya halaman
+       Withlis sendiri — halaman file:// lain (ikon/aset asing) ditolak. */
     private boolean isTrustedOrigin(String origin) {
         if (origin == null) return false;
-        // WebView mengirim origin "file://" untuk halaman yang dimuat dari file.
-        if (origin.equals("file://") || origin.startsWith(ASSET_BASE) || origin.startsWith(updatedRoot())) return true;
+        // WebView mengirim origin "file://" untuk halaman yang dimuat dari file;
+        // pastikan halaman aktifnya memang milik Withlis, bukan file acak.
+        if (origin.equals("file://")) return calledFromPage();
+        if (origin.startsWith(ASSET_BASE) || origin.startsWith(updatedRoot())) return true;
         return origin.equals("https://valxa-ganteng.github.io");
     }
 

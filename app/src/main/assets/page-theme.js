@@ -142,6 +142,55 @@
     applyPageInsets();
   };
 
+  /* Warna latar #bg yang benar-benar tergambar (canvas bokeh/hujan/sinar atau
+     foto) di titik tepi atas & bawah layar. Dipakai untuk system bar supaya
+     menyatu, bukan warna solid --app-bg. */
+  function parseRgbString(str) { return parseColor(str); }
+  var bgCache = { at: 0, top: null, bottom: null };
+  function sampleCanvasEdge(cv, frac) {
+    try {
+      var w = cv.width, h = cv.height;
+      if (!w || !h) return null;
+      var c2 = cv.getContext("2d");
+      if (!c2) return null;
+      var y = Math.max(0, Math.min(h - 1, Math.round((frac === "top" ? 0.02 : 0.98) * h)));
+      var data = c2.getImageData(0, y, w, 1).data;
+      var r = 0, g = 0, b = 0, n = 0;
+      for (var i = 0; i < data.length; i += 4) {
+        var a = data[i + 3];
+        if (a > 8) { r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
+      }
+      if (!n) return null;
+      return { r: r / n, g: g / n, b: b / n, a: 1 };
+    } catch (e) { return null; }
+  }
+  function bgColorAt(where) {
+    var now = Date.now();
+    if (now - bgCache.at > 250) {
+      bgCache = { at: now, top: null, bottom: null };
+    }
+    var cached = bgCache[where];
+    if (cached) return cached;
+    var el = document.getElementById("bg");
+    var out = null;
+    if (el) {
+      var cv = el.querySelector("canvas");
+      if (cv) out = sampleCanvasEdge(cv, where);
+      if (!out) {
+        try {
+          var cs = getComputedStyle(el);
+          var bg = parseRgbString(cs.backgroundColor);
+          if (bg && bg.a > 0) out = bg;
+        } catch (e) {}
+      }
+    }
+    // foto latar: #bg adalah gambar yang di-blur → rata-rata kutub tidak
+    // bisa dibaca langsung; pakai warna bagian atas/bawah via pseudo el
+    // cukup ambil warna fallback supaya bar tetap gelap/terang senada.
+    bgCache[where] = out;
+    return out;
+  }
+
   function sync() {
     var fs = fullscreenElement();
     var media = fs ? null : largeMedia();
@@ -173,12 +222,16 @@
     var value = hex(color);
     var dark = isDark(color);
     var full = !!fs || !!media;
-    var payload = value + "|" + dark + "|" + full;
+    var bgT = bgColorAt("top"), bgB = bgColorAt("bottom");
+    var payload = value + "|" + dark + "|" + full + "|" + (bgT ? hex(bgT) : "") + "|" + (bgB ? hex(bgB) : "");
     if (payload !== lastPayload) {
       var delivered = false;
       try {
+        var topC = bgColorAt("top"), botC = bgColorAt("bottom");
+        var topHex = topC ? hex(topC) : value;
+        var botHex = botC ? hex(botC) : value;
         if (window.WithlisNative && typeof WithlisNative.setPageBarColor === "function") {
-          WithlisNative.setPageBarColor(value, dark, full);
+          WithlisNative.setPageBarColor(value, dark, full, topHex, botHex);
           delivered = true;
         } else if (window.WithlisNative && typeof WithlisNative.setPageTheme === "function") {
           // Fallback untuk APK lama selama bridge belum diperbarui.
@@ -212,6 +265,7 @@
   document.addEventListener("webkitfullscreenchange", sync);
   window.addEventListener("resize", sync);
   window.addEventListener("hashchange", sync);
+  window.addEventListener("withlis-bg", function () { lastPayload = ""; sync(); });
   window.addEventListener("load", sync);
   document.addEventListener("visibilitychange", function () { if (!document.hidden) sync(); });
 })();
