@@ -274,6 +274,7 @@
       } else c.ice.push(m.c);
     } else if (m.t === "answer" && c.state === "calling") {
       c.state = "connecting"; c.peer = m.from;
+      soundStop(); // ringback berhenti saat answer diterima, bukan menunggu connected
       clearInterval(resend); clearTimeout(limit);
       limit = setTimeout(function () { if (call === c && c.state !== "on") hangup("Sambungan gagal. Coba pakai WiFi."); }, 20000);
       c.pc.setRemoteDescription({ type: "answer", sdp: m.sdp }).then(function () { flush(c); }).catch(function (e) { fail(c, e); });

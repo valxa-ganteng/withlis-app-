@@ -310,8 +310,8 @@ public class MainActivity extends AppCompatActivity {
     private void disableBarContrast() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Window window = getWindow();
-            window.setEnforceStatusBarContrast(false);
-            window.setEnforceNavigationBarContrast(false);
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
         }
     }
 

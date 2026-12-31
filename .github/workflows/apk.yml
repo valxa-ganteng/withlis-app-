@@ -1,11 +1,10 @@
 name: Buat APK
 on:
   push:
-    branches: [main, arena/00953bcb-withlis-app]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
-  issues: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -23,26 +22,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Build
-        id: build
         working-directory: app
-        run: |
-          set -o pipefail
-          bash ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee app/build-output.log
-      - name: Laporkan error build sementara
-        if: always() && steps.build.outcome == 'failure'
-        working-directory: app
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('app/build-output.log')
-          lines = p.read_text(errors='replace').splitlines() if p.exists() else []
-          selected = [line for line in lines if any(word in line for word in (
-              'What went wrong', 'Execution failed', 'Compilation failure', 'error:',
-              'Could not', 'Caused by:', 'FAILURE:'))]
-          text = '\n'.join((selected or lines)[-80:]) or 'build-output.log tidak ditemukan'
-          text = text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::error title=Withlis build diagnostic::' + text)
-          PY
+        run: bash ./gradlew assembleRelease --no-daemon
       - name: Rilis
         if: github.ref == 'refs/heads/main'
         working-directory: app
