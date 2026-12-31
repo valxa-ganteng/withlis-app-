@@ -51,6 +51,7 @@ public class MainActivity extends AppCompatActivity {
 
     private WebView web;
     private boolean pageReady = false;
+    private Updater updater;
     private String pendingShare = null;
 
     /* Callback OAuth: Custom Tab diarahkan ke withlis://auth?code=... dan
@@ -160,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
+        updater = new Updater(this, web);
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
 
         web.setWebChromeClient(new WebChromeClient() {
@@ -186,7 +188,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (url.startsWith("file:///android_asset/www/")) {
+                if (url.startsWith("file:///android_asset/www/") || updater.isUpdateUrl(url)) {
                     return false;
                 }
                 if (url.startsWith("https://valxa-ganteng.github.io/withlis-/")) {
@@ -219,7 +221,8 @@ public class MainActivity extends AppCompatActivity {
             web.restoreState(savedInstanceState);
         } else {
             String base = hasLocalBundle() ? LOCAL_URL : REMOTE_URL;
-            web.loadUrl(base + "?native=1");
+            String updated = updater.webUrl();
+            web.loadUrl((updated != null ? updated : base) + "?native=1");
         }
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -231,6 +234,13 @@ public class MainActivity extends AppCompatActivity {
 
         deliverShareIntent(getIntent());
         handleHashIntent(getIntent());
+    }
+
+    /* Cek update tiap app dibuka / kembali ke depan. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (updater != null) updater.check();
     }
 
     @Override
@@ -418,6 +428,11 @@ public class MainActivity extends AppCompatActivity {
 
     /* Jembatan JS ↔ native. Method dipanggil dari web lewat window.WithlisNative.* */
     public class Bridge {
+
+        @JavascriptInterface
+        public void webReady() {
+            updater.webReady();
+        }
 
         /* Ikuti redirect link pendek (vm.tiktok.com, instagram.com/share/...).
            Hasil dikirim balik ke JS: window.__withlisResolve(finalUrl). */
