@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="withlis_bg">#F6F2EC</color>
+    <color name="withlis_primary">#B0604A</color>
+    <color name="withlis_ink">#3E3A34</color>
+    <color name="withlis_card">#FDFBF7</color>
+</resources>

@@ -1,0 +1,234 @@
+package com.withlis.app;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+public class MainActivity extends AppCompatActivity {
+
+    /* Aplikasi web dimuat dari sini. Bisa diganti ke file lokal (assets/www)
+       dengan mengubah WEB_URL menjadi "file:///android_asset/www/index.html". */
+    private static final String WEB_URL = "https://valxa-ganteng.github.io/withlis-/index.html";
+
+    private WebView web;
+
+    private final ActivityResultLauncher<String> notifPerm =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), true);
+
+        FrameLayout root = new FrameLayout(this);
+        web = new WebView(this);
+        web.setLayoutParams(new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(web);
+        setContentView(root);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        s.setSupportZoom(false);
+        s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        web.addJavascriptInterface(new Bridge(), "WithlisNative");
+
+        web.setWebChromeClient(new WebChromeClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (url.startsWith("https://valxa-ganteng.github.io/withlis-/")) {
+                    return false;
+                }
+                // link keluar (Maps, TikTok, dll) → buka di browser/ aplikasi lain
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {}
+                return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                deliverShareIntent(getIntent());
+            }
+        });
+
+        if (savedInstanceState != null) {
+            web.restoreState(savedInstanceState);
+        } else {
+            web.loadUrl(WEB_URL);
+        }
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS);
+            }
+        }
+
+        deliverShareIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        deliverShareIntent(intent);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (web != null) web.saveState(outState);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    /* Ambil teks link dari ACTION_SEND lalu kirim ke JS:
+       panggil window.WithlisOnShare(text) dan simpan ke localStorage. */
+    private void deliverShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action)) return;
+
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (text == null) text = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        if (text == null) return;
+
+        final String payload = text;
+        String js = "(function(){try{localStorage.setItem('withlis.share.pending'," +
+                jsString(payload) + ");}catch(e){}" +
+                "if(window.WithlisOnShare){try{window.WithlisOnShare(" + jsString(payload) + ");}catch(e){}}})();";
+        if (web != null) web.evaluateJavascript(js, null);
+    }
+
+    private static String jsString(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder b = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.append('"').toString();
+    }
+
+    /* Jembatan JS ↔ native. Method dipanggil dari web lewat window.WithlisNative.* */
+    public class Bridge {
+
+        /* Ikuti redirect link pendek (vm.tiktok.com, instagram.com/share/...).
+           Hasil dikirim balik ke JS: window.__withlisResolve(finalUrl). */
+        @JavascriptInterface
+        public void resolveUrl(final String url, final String cbId) {
+            new Thread(() -> {
+                String finalUrl = url;
+                try {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    conn.setRequestProperty("User-Agent",
+                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36");
+                    conn.connect();
+                    finalUrl = conn.getURL().toString();
+                    try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+                        while (r.readLine() != null) { /* drain */ }
+                    } catch (Exception ignored) {}
+                    conn.disconnect();
+                } catch (Exception ignored) {}
+
+                final String out = finalUrl;
+                runOnUiThread(() -> {
+                    if (web == null) return;
+                    String js = "(function(){try{if(window.__withlisResolve)window.__withlisResolve(" +
+                            jsString(out) + ");}catch(e){}})();";
+                    web.evaluateJavascript(js, null);
+                });
+            }).start();
+        }
+
+        /* Terima payload ringkasan wishlist untuk home screen widget (disimpan). */
+        @JavascriptInterface
+        public void updateWidget(final String json) {
+            runOnUiThread(() -> {
+                try {
+                    getSharedPreferences("withlis_widget", MODE_PRIVATE)
+                            .edit().putString("payload", json).apply();
+                } catch (Exception ignored) {}
+            });
+        }
+
+        /* Widget meminta aksi "add" / "home" → arahkan hash di web. */
+        @JavascriptInterface
+        public void onWidgetAction(String action) {
+            runOnUiThread(() -> {
+                if (web == null) return;
+                String hash = "add".equals(action) ? "#/tambah" : "#/home";
+                web.evaluateJavascript("location.hash=" + jsString(hash) + ";", null);
+            });
+        }
+
+        /* Buka link di browser luar (dipakai tombol "Buka di Google Maps"). */
+        @JavascriptInterface
+        public void openExternal(final String url) {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception ignored) {}
+            });
+        }
+    }
+}
