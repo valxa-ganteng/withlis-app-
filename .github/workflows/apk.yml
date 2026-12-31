@@ -1,7 +1,7 @@
 name: Buat APK
 on:
   push:
-    branches: [main]
+    branches: [main, arena/00953bcb-withlis-app]
   workflow_dispatch:
 permissions:
   contents: write
