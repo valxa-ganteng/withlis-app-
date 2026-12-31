@@ -14,8 +14,9 @@
   var root = null, localVideo = null, remoteVideo = null, remoteAudio = null;
   var nameEl = null, statusEl = null, avatarEl = null, photoEl = null, initialEl = null;
   var controlsEl = null;
+  var callInsets = { top: 0, bottom: 0 };
   var resend = null, limit = null, clock = null;
-  var fallbackCtx = null, fallbackTimer = null, entryObserver = null;
+  var ctx = null, loop = null, entryObserver = null;
 
   var P = {
     phone: "M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z",
@@ -44,9 +45,6 @@
       var n = window.WithlisNative;
       if (n && typeof n[name] === "function") n[name].apply(n, args || []);
     } catch (e) {}
-  }
-  function hasNativeSound() {
-    try { return !!(window.WithlisNative && typeof WithlisNative.callSound === "function"); } catch (e) { return false; }
   }
   function toast(message) {
     if (!message) return;
@@ -113,17 +111,25 @@
   function stopStream(stream) {
     if (stream && stream.getTracks) stream.getTracks().forEach(function (track) { try { track.stop(); } catch (e) {} });
   }
+  function applyTrackStates(c) {
+    if (!c || !c.stream) return;
+    c.stream.getAudioTracks().forEach(function (track) { track.enabled = !c.muted; });
+    c.stream.getVideoTracks().forEach(function (track) { track.enabled = c.cameraOn; });
+  }
   function prepare(c) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) {
       return Promise.reject(new Error("unsupported"));
     }
+    c.requestedFacing = c.facing || "user";
     var constraints = {
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: c.video ? { facingMode: c.facing || "user", width: { ideal: 1280 }, height: { ideal: 720 } } : false
+      video: c.video ? { facingMode: c.requestedFacing, width: { ideal: 1280 }, height: { ideal: 720 } } : false
     };
     return navigator.mediaDevices.getUserMedia(constraints).then(function (stream) {
       if (call !== c) { stopStream(stream); throw new Error("batal"); }
       c.stream = stream;
+      c.streamFacing = c.requestedFacing || c.facing || "user";
+      applyTrackStates(c);
       c.pc = new RTCPeerConnection(ICE);
       stream.getTracks().forEach(function (track) { c.pc.addTrack(track, stream); });
       c.pc.onicecandidate = function (e) {
@@ -153,6 +159,8 @@
       };
       updateMedia();
       draw();
+      // Jika tombol Balik ditekan saat izin/track belum siap, terapkan sekarang.
+      if (call === c && c.video && c.facing !== c.streamFacing) flipCamera(c.facing);
     });
   }
   function flush(c) {
@@ -308,43 +316,56 @@
     toast(message);
   }
 
-  /* ---------- nada dering / ringback ---------- */
-  function fallbackTone(frequency, duration, delay) {
-    if (!fallbackCtx) return;
-    var oscillator = fallbackCtx.createOscillator(), gain = fallbackCtx.createGain();
-    var start = fallbackCtx.currentTime + (delay || 0);
-    oscillator.type = "sine"; oscillator.frequency.value = frequency;
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-    oscillator.connect(gain); gain.connect(fallbackCtx.destination);
-    oscillator.start(start); oscillator.stop(start + duration + 0.02);
+  /* ---------- nada dering / ringback sesuai kode XML ---------- */
+  function nada(f, t, d, v) {
+    if (!ctx) return;
+    var o = ctx.createOscillator(), g = ctx.createGain(), s = ctx.currentTime + t;
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, s);
+    g.gain.exponentialRampToValueAtTime(v, s + .02);
+    g.gain.exponentialRampToValueAtTime(0.0001, s + d);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(s); o.stop(s + d);
   }
-  function fallbackStop() {
-    clearInterval(fallbackTimer); fallbackTimer = null;
-    if (fallbackCtx) { try { fallbackCtx.close(); } catch (e) {} fallbackCtx = null; }
+  function stopSuara() {
+    clearInterval(loop); loop = null;
+    if (navigator.vibrate) navigator.vibrate(0);
+    if (ctx) {
+      try { ctx.close(); } catch (e) {}
+      ctx = null;
+    }
   }
-  function fallbackStart(kind) {
-    fallbackStop();
+  function mainkan(masuk) {
+    stopSuara();
     try {
-      fallbackCtx = new (window.AudioContext || window.webkitAudioContext)();
-      var play = function () {
-        if (kind === "incoming") { fallbackTone(880, 0.22, 0); fallbackTone(1175, 0.22, 0.25); }
-        else fallbackTone(425, 1, 0);
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.resume) {
+        var resumed = ctx.resume();
+        if (resumed && resumed.catch) resumed.catch(function () {});
+      }
+      var run = masuk ? function () {
+        [0, 1.1].forEach(function (j) {
+          [880, 1109, 1319, 1109, 1760].forEach(function (f, i) {
+            nada(f, j + i * .13, .35, .3);
+            nada(f * 2, j + i * .13, .12, .06);
+          });
+        });
+        if (navigator.vibrate) navigator.vibrate([700, 400, 700]);
+      } : function () {
+        [0, .5].forEach(function (j) {
+          nada(440, j, .38, .12);
+          nada(480, j, .38, .12);
+        });
       };
-      play(); fallbackTimer = setInterval(play, kind === "incoming" ? 2200 : 2500);
-      if (fallbackCtx.resume) fallbackCtx.resume();
-    } catch (e) {}
+      run();
+      loop = setInterval(run, masuk ? 3000 : 3200);
+    } catch (e) { ctx = null; }
   }
   function sound(kind) {
-    if (hasNativeSound()) native("callSound", [kind]);
-    else fallbackStart(kind);
-    if (kind === "incoming" && navigator.vibrate) navigator.vibrate([500, 250, 500]);
+    mainkan(kind === "incoming");
   }
   function soundStop() {
-    if (hasNativeSound()) native("callSound", ["stop"]);
-    fallbackStop();
-    if (navigator.vibrate) navigator.vibrate(0);
+    stopSuara();
   }
 
   /* ---------- layar gelap ala WA ---------- */
@@ -360,10 +381,19 @@
     if (call.state === "connecting") return "Menyambungkan…";
     return duration();
   }
+  function setCallInsets(top, bottom) {
+    callInsets.top = Math.max(0, Number(top) || 0);
+    callInsets.bottom = Math.max(0, Number(bottom) || 0);
+    if (root) {
+      root.style.setProperty("--wl-inset-top", callInsets.top + "px");
+      root.style.setProperty("--wl-inset-bottom", callInsets.bottom + "px");
+    }
+  }
   function draw() {
     if (!root) return;
     if (!call) { root.style.display = "none"; return; }
     root.style.display = "block";
+    native("callActive", [true]);
     var p = profile(), name = p.partner || "Pasangan", photo = p.partnerPhoto || "";
     nameEl.textContent = name;
     statusEl.textContent = statusText();
@@ -376,16 +406,15 @@
     var buttons = "";
     if (call.state === "incoming") {
       buttons = btn("reject", "end", "Tolak", "red") + btn("accept", "phone", "Angkat", "green");
-    } else if (call.state === "calling" || call.state === "connecting") {
-      buttons = btn("end", "end", "Tutup", "red");
     } else {
-      buttons = btn("mute", call.muted ? "micOff" : "mic", call.muted ? "Bisu" : "Mik", call.muted ? "on" : "") +
+      // Kontrol tetap tersedia sejak Menelepon.../Menyambungkan..., bukan hanya saat on.
+      buttons = btn("mute", call.muted ? "micOff" : "mic", call.muted ? "Buka bisu" : "Bisukan", call.muted ? "on" : "") +
         btn("speaker", "speaker", "Speaker", call.speaker ? "on" : "");
       if (call.video) {
         buttons += btn("camera", "video", "Kamera", call.cameraOn ? "" : "on") +
           btn("flip", "flip", "Balik", "");
       }
-      buttons += btn("end", "end", "Akhiri", "red");
+      buttons += btn("end", "end", call.state === "on" ? "Akhiri" : "Tutup", "red");
     }
     controlsEl.innerHTML = '<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:14px;width:100%;max-width:380px;padding:16px;border-radius:28px;background:#1f2c34">' + buttons + '</div>';
     updateMedia();
@@ -397,15 +426,18 @@
     root = document.createElement("div");
     root.id = "call-root";
     root.style.cssText = "display:none;position:fixed;top:0;right:0;bottom:0;left:0;z-index:2147483000;color:#fff;font-family:system-ui,sans-serif;overflow:hidden;" + BG;
+    setCallInsets(callInsets.top, callInsets.bottom);
     root.innerHTML =
       '<video id="wl-remote-video" autoplay playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;display:none"></video>' +
       '<div style="position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,rgba(0,0,0,.28),transparent 35%,transparent 65%,rgba(0,0,0,.45))"></div>' +
-      '<div style="position:absolute;top:calc(28px + env(safe-area-inset-top));left:20px;right:20px;text-align:center;text-shadow:0 1px 6px #000">' +
+      '<div style="position:absolute;top:0;left:0;right:0;height:var(--wl-inset-top, env(safe-area-inset-top, 0px));background:#0b141a;z-index:4;pointer-events:none"></div>' +
+      '<div style="position:absolute;bottom:0;left:0;right:0;height:var(--wl-inset-bottom, env(safe-area-inset-bottom, 0px));background:#0b141a;z-index:4;pointer-events:none"></div>' +
+      '<div style="position:absolute;top:calc(var(--wl-inset-top, env(safe-area-inset-top, 0px)) + 28px);left:20px;right:20px;text-align:center;text-shadow:0 1px 6px #000;z-index:5">' +
         '<small style="opacity:.75;display:block">Withlis</small><div id="wl-call-name" style="font-size:24px;font-weight:500;margin:6px 0"></div><div id="wl-call-status" aria-live="polite" style="opacity:.75;display:block"></div></div>' +
       '<div id="wl-call-avatar" style="position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:140px;height:140px;border-radius:50%;background:#2a3942;display:grid;place-items:center;font-size:56px;overflow:hidden;box-shadow:0 0 0 10px rgba(255,255,255,.04)">' +
         '<img id="wl-call-photo" alt="" style="width:100%;height:100%;object-fit:cover;display:none"><span id="wl-call-initial"></span></div>' +
-      '<video id="wl-call-local" autoplay playsinline muted style="position:absolute;right:16px;top:calc(92px + env(safe-area-inset-top));width:112px;height:158px;object-fit:cover;border-radius:18px;border:2px solid rgba(255,255,255,.65);background:#2a3942;display:none"></video>' +
-      '<div id="wl-call-controls" style="position:absolute;left:16px;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));display:flex;justify-content:center"></div>';
+      '<video id="wl-call-local" autoplay playsinline muted style="position:absolute;right:16px;top:calc(var(--wl-inset-top, env(safe-area-inset-top, 0px)) + 92px);width:112px;height:158px;object-fit:cover;border-radius:18px;border:2px solid rgba(255,255,255,.65);background:#2a3942;display:none;z-index:5"></video>' +
+      '<div id="wl-call-controls" style="position:absolute;left:16px;right:16px;bottom:calc(var(--wl-inset-bottom, env(safe-area-inset-bottom, 0px)) + 24px);display:flex;justify-content:center;z-index:5"></div>';
     document.body.appendChild(root);
     localVideo = document.getElementById("wl-call-local");
     remoteVideo = document.getElementById("wl-remote-video");
@@ -469,22 +501,30 @@
     var action = b.getAttribute("data-call-action"), c = call;
     if (action === "accept") accept();
     else if (action === "reject" || action === "end") hangup();
-    else if (action === "mute" && c.stream) {
+    else if (action === "mute") {
       c.muted = !c.muted;
-      c.stream.getAudioTracks().forEach(function (track) { track.enabled = !c.muted; });
+      applyTrackStates(c); // jika stream belum ada, state diterapkan di prepare()
       draw();
     } else if (action === "speaker") {
       c.speaker = !c.speaker; native("setSpeaker", [c.speaker]); draw();
-    } else if (action === "camera" && c.video && c.stream) {
+    } else if (action === "camera" && c.video) {
       c.cameraOn = !c.cameraOn;
-      c.stream.getVideoTracks().forEach(function (track) { track.enabled = c.cameraOn; });
+      applyTrackStates(c);
       draw();
-    } else if (action === "flip" && c.video && c.stream) flipCamera();
+    } else if (action === "flip" && c.video) flipCamera();
   }
-  function flipCamera() {
+  function flipCamera(target) {
     var c = call;
-    if (!c || !c.video || !c.stream || !navigator.mediaDevices) return;
-    var next = c.facing === "user" ? "environment" : "user";
+    if (!c || !c.video || !navigator.mediaDevices) return;
+    var next = target || (c.facing === "user" ? "environment" : "user");
+    if (!c.stream) {
+      // Antre facing sampai getUserMedia awal selesai; prepare() akan memanggil ulang.
+      c.facing = next;
+      draw();
+      return;
+    }
+    var previous = c.facing;
+    c.facing = next;
     navigator.mediaDevices.getUserMedia({ video: { facingMode: next }, audio: false }).then(function (stream) {
       if (call !== c) { stopStream(stream); return; }
       var track = stream.getVideoTracks()[0], old = c.stream.getVideoTracks()[0];
@@ -492,15 +532,23 @@
       var sender = null;
       if (c.pc && c.pc.getSenders) c.pc.getSenders().forEach(function (s) { if (s.track && s.track.kind === "video") sender = s; });
       var changed = sender ? sender.replaceTrack(track) : Promise.resolve();
+      if (!sender && c.pc) c.pc.addTrack(track, c.stream);
       return Promise.resolve(changed).then(function () {
         if (call !== c) { track.stop(); return; }
         if (old) { c.stream.removeTrack(old); old.stop(); }
-        c.stream.addTrack(track); c.facing = next; c.cameraOn = true;
+        c.stream.addTrack(track);
+        c.streamFacing = next;
+        applyTrackStates(c); // mempertahankan kamera mati/nyala dan bisu
         draw();
       });
-    }).catch(function () { toast("Kamera tidak bisa dibalik"); });
+    }).catch(function () {
+      if (call === c) { c.facing = previous; draw(); }
+      toast("Kamera tidak bisa dibalik");
+    });
   }
 
+  /* Native meneruskan inset system bar ke CSS pixel untuk layout panggilan. */
+  window.__withlisSetCallInsets = setCallInsets;
   /* Back native dapat memanggil ini untuk menutup panggilan terlebih dahulu. */
   window.__withlisEndCall = function () { if (call) { hangup(); return true; } return false; };
   window.__withlisCallState = function () { return call ? { state: call.state, video: call.video, muted: call.muted, speaker: call.speaker, cameraOn: call.cameraOn } : null; };
