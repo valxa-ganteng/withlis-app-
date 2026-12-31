@@ -34,7 +34,7 @@ jobs:
         run: |
           {
             if [ -f app/build-output.log ]; then
-              tail -n 10 app/build-output.log
+              grep -E -A 4 -B 1 'What went wrong|Execution failed|Compilation failure|error:|Could not|Caused by:|FAILURE:' app/build-output.log | tail -n 10
             else
               find . -maxdepth 4 -name 'build-output.log' -exec tail -n 10 {} \;
             fi
