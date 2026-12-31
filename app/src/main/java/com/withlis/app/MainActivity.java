@@ -177,7 +177,7 @@ public class MainActivity extends AppCompatActivity {
         contentRoot.addView(web);
         setContentView(contentRoot);
         ViewCompat.setOnApplyWindowInsetsListener(contentRoot, (v, insets) -> {
-            lastInsets = WindowInsetsCompat.toWindowInsetsCompat(insets);
+            lastInsets = insets;
             applyContentInsets();
             return WindowInsetsCompat.CONSUMED;
         });

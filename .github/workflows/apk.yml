@@ -1,7 +1,7 @@
 name: Buat APK
 on:
   push:
-    branches: [main, arena/00953bcb-withlis-app]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
@@ -22,24 +22,8 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Build
-        id: build
         working-directory: app
-        run: |
-          set -o pipefail
-          bash ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee app/build-output.log
-      - name: Laporkan error build sementara
-        if: steps.build.outcome == 'failure'
-        working-directory: app
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: 2
-        run: |
-          {
-            echo '```text'
-            tail -n 160 app/build-output.log
-            echo '```'
-          } > build-error.md
-          gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" -f body="$(cat build-error.md)"
+        run: bash ./gradlew assembleRelease --no-daemon
       - name: Rilis
         if: github.ref == 'refs/heads/main'
         working-directory: app
