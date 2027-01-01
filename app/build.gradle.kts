@@ -5,6 +5,13 @@ plugins {
     id("com.android.application")
 }
 
+val requestedTasks = gradle.startParameter.taskNames
+val releaseSigningRequired =
+    requestedTasks.isEmpty() || requestedTasks.any {
+        val taskName = it.substringAfterLast(':')
+        taskName.contains("release", ignoreCase = true) ||
+            taskName.lowercase() in setOf("build", "assemble", "bundle")
+    }
 
 android {
     namespace = "com.withlis.app"
@@ -20,25 +27,27 @@ android {
 
     signingConfigs {
         create("release") {
-            // Kredensial TIDAK disimpan di repo.
-            // Prioritas: env var (CI / shell) -> ~/.withlis/keystore.properties (lokal).
-            val ksProps = Properties()
-            val propFile = File(System.getenv("WITHLIS_KEYSTORE_PROPERTIES")
-                ?: ("${System.getProperty("user.home")}/.withlis/keystore.properties"))
-            if (propFile.isFile) propFile.inputStream().use { ksProps.load(it) }
+            if (releaseSigningRequired) {
+                // Kredensial TIDAK disimpan di repo.
+                // Prioritas: env var (CI / shell) -> ~/.withlis/keystore.properties (lokal).
+                val ksProps = Properties()
+                val propFile = File(System.getenv("WITHLIS_KEYSTORE_PROPERTIES")
+                    ?: ("${System.getProperty("user.home")}/.withlis/keystore.properties"))
+                if (propFile.isFile) propFile.inputStream().use { ksProps.load(it) }
 
-            fun cred(env: String, prop: String, fallback: String? = null): String {
-                val v = System.getenv(env) ?: ksProps.getProperty(prop) ?: fallback
-                return v ?: error("$env / $prop belum diset (lihat README Withlis v8)")
+                fun cred(env: String, prop: String, fallback: String? = null): String {
+                    val v = System.getenv(env) ?: ksProps.getProperty(prop) ?: fallback
+                    return v ?: error("$env / $prop belum diset (lihat README Withlis v8)")
+                }
+
+                val storedPath = cred("WITHLIS_STORE_FILE", "storeFile")
+                // path relatif di keystore.properties dihitung dari folder file itu sendiri
+                storeFile = File(storedPath).takeIf { it.isAbsolute }
+                    ?: File(propFile.absoluteFile.parentFile, storedPath)
+                storePassword = cred("WITHLIS_STORE_PASS", "storePassword")
+                keyAlias = cred("WITHLIS_KEY_ALIAS", "keyAlias", "withlis")
+                keyPassword = cred("WITHLIS_KEY_PASS", "keyPassword")
             }
-
-            val storedPath = cred("WITHLIS_STORE_FILE", "storeFile")
-            // path relatif di keystore.properties dihitung dari folder file itu sendiri
-            storeFile = File(storedPath).takeIf { it.isAbsolute }
-                ?: File(propFile.absoluteFile.parentFile, storedPath)
-            storePassword = cred("WITHLIS_STORE_PASS", "storePassword")
-            keyAlias = cred("WITHLIS_KEY_ALIAS", "keyAlias", "withlis")
-            keyPassword = cred("WITHLIS_KEY_PASS", "keyPassword")
         }
     }
 

@@ -1,0 +1,35 @@
+name: Buat APK Debug
+on:
+  push:
+    branches-ignore:
+      - main
+permissions:
+  contents: read
+jobs:
+  apk-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: valxa-ganteng/withlis-
+          ref: main
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build APK debug
+        working-directory: app
+        run: bash ./gradlew assembleDebug --no-daemon
+      - name: Simpan APK debug
+        uses: actions/upload-artifact@v4
+        with:
+          name: withlis-debug-apk
+          path: app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
