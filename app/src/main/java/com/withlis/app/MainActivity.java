@@ -134,8 +134,9 @@ public class MainActivity extends AppCompatActivity {
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
 
-    private final ActivityResultLauncher<String> locationPerm =
-            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+    private final ActivityResultLauncher<String[]> locationPerm =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), permissions -> {
+                boolean granted = hasLocationPermission();
                 if (granted) readLocation();
                 else sendLocation(null);
                 completeGeoPermission(granted);
@@ -230,6 +231,7 @@ public class MainActivity extends AppCompatActivity {
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
+        s.setUserAgentString(s.getUserAgentString() + " Withlis/8.2.0 (+https://github.com/valxa-ganteng/withlis-)");
         s.setGeolocationEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -264,7 +266,7 @@ public class MainActivity extends AppCompatActivity {
                     if (pendingGeoCallback != null) { callback.invoke(origin, false, false); return; }
                     pendingGeoOrigin = origin;
                     pendingGeoCallback = callback;
-                    locationPerm.launch(Manifest.permission.ACCESS_FINE_LOCATION);
+                    locationPerm.launch(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION});
                 });
             }
 
