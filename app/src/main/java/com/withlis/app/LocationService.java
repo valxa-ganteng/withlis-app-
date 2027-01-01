@@ -14,7 +14,6 @@ import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
-import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.HandlerThread;
@@ -130,11 +129,7 @@ public class LocationService extends Service implements LocationListener {
         double kmj = l.hasSpeed() ? l.getSpeed() * 3.6 : 0;
         JSONObject point = new JSONObject().put("lat", l.getLatitude()).put("lng", l.getLongitude())
                 .put("kmj", kmj < 2 ? 0 : Math.round(kmj));
-        Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (b != null) {
-            int level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1), scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-            if (level >= 0 && scale > 0) point.put("batt", level * 100 / scale);
-        }
+        DeviceStatus.put(this, point);
 
         byte[] iv = new byte[12];
         new SecureRandom().nextBytes(iv);

@@ -39,3 +39,41 @@ Peta asli (ubin), server Supabase asli, HP fisik, izin "sepanjang waktu", layana
 2. Layar penuh: bar atas & bawah transparan mengikuti latar.
 3. Foto profil GIF tampil di peta dan tersinkron.
 4. Semua fitur peta ell-ubill dibawa. Rilis APK baru.
+
+## Aturan catatan (dari pemilik, 2 Jan 05:07)
+- Setiap selesai satu kerjaan, ATAU pemilik bilang "limit": langsung tulis catatan di file ini
+  (apa yang beres, apa yang belum, langkah berikutnya), lalu commit + push ke `main`.
+- Sesi baru: baca file ini dulu, lanjutkan dari sini.
+
+## v9.2 (2 Jan pagi) — latar & pindah tab
+- Latar goyang: efek miring HP dihapus, animasi geser latar foto dihapus, partikel tidak diacak ulang saat tinggi layar berubah.
+- Kotak & tersendat: bola `.aurora` (blur besar) disembunyikan, blur nav bawah dihapus.
+- Peta tidak dimuat ulang tiap pindah tab (disembunyikan saja).
+- Kartu "Peta Berdua" di tab Kita dihapus (sudah ada tab Peta).
+- Peta buram: pemilik bilang biarkan dulu.
+- APK v9.2 sudah rilis (GitHub Release) dan version.json sudah menunjuk ke sana.
+- Belum dites di HP fisik; tunggu laporan pemilik apakah goyang/kotak/tersendat sudah hilang.
+- Masih terbuka: kode pairing `KITA-XXX` mudah ditebak (tanya pemilik sebelum migrasi).
+
+## v9.3 (2 Jan 05:2x) — layout peta berdua ala video pemilik
+Yang dibuat, semua di `assets/peta.js` (ditulis ulang, ikon & warna Withlis, tanpa premium):
+- `#/peta`: peta penuh, dua avatar + garis jarak, "Bersama selama", tombol Lokasi/Wishlist/Patungan/Kita.
+- `#/peta/lokasi`: panel geser (status, alamat, Perlindungan, Tampilan Jalan, Sejarah, Tidur, Harian, Riwayat).
+- Halaman: lapisan, aman, cepat, dekat, tempat, tambah, tidur, harian, sejarah (putar ulang), izin, notif.
+- Dites di browser dengan data tiruan. BELUM di HP fisik / dua HP.
+Belum ada: peringatan saat app tertutup, deteksi gerak/tidur otomatis, riwayat pasangan saat app tertutup.
+Database: tidak diubah. `withlis_save` menolak data > 65536 byte, padahal upload GIF profil boleh 500 KB
+(`assets/app.js`) → kalau dipakai, sinkron bisa gagal total. Tunggu keputusan pemilik.
+- APK v9.3 sudah rilis dan version.json menunjuk ke sana.
+
+## v9.4 (2 Jan ~05:50) — ikon, warna panel, peta, baterai/jaringan
+- Pemilik bilang ikon di peta jelek/aneh dan warnanya norak: semua ikon/emoji UI di `peta.js` jadi SVG garis sendiri; kotak pastel dihapus (netral + aksen tema); latar panel ikut latar app.
+- Peta: ubin jalan pindah ke Esri World_Street_Map (tanpa API key), cadangan OpenStreetMap kalau gagal.
+- Baterai & jaringan dibaca dari Android (`deviceStatus`, dan `net` ikut dikirim LocationService).
+- Cek sinkron (dari rekaman layar pemilik, 05:35): ruang baru 1 anggota & 1 lokasi → HP pasangan belum gabung. Proyek & publishable key Supabase di app sudah cocok.
+- Dites di browser dengan data tiruan; ubin peta dan HP fisik BELUM dites.
+- Langkah berikutnya: pasang v9.4 di dua HP, gabung kode pairing yang sama, sandi peta sama, nyalakan bagikan lokasi.
+Tambahan permintaan (05:43), masuk v9.4 juga:
+- Panel: nama WiFi, nama operator, ikon dicas (berkedip) & baterai lemah (merah). Kode: `DeviceStatus.java`.
+- Lebih real-time: kirim tiap 30 dtk / geser 10 m, cas/jaringan berubah terkirim ±10 dtk; latar belakang default 1 menit (tetap harus nyalakan Mode Lanjutan).
+- Kedua HP harus update ke v9.4. Nama WiFi butuh izin lokasi + GPS nyala.

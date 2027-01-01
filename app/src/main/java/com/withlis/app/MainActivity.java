@@ -895,6 +895,13 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public String deviceStatus() {
+            org.json.JSONObject o = new org.json.JSONObject();
+            DeviceStatus.put(MainActivity.this, o);
+            return o.toString();
+        }
+
+        @JavascriptInterface
         public boolean petaAllowed() {
             return LocationService.allowed(MainActivity.this);
         }
