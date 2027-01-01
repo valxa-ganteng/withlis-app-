@@ -77,3 +77,9 @@ Tambahan permintaan (05:43), masuk v9.4 juga:
 - Panel: nama WiFi, nama operator, ikon dicas (berkedip) & baterai lemah (merah). Kode: `DeviceStatus.java`.
 - Lebih real-time: kirim tiap 30 dtk / geser 10 m, cas/jaringan berubah terkirim ±10 dtk; latar belakang default 1 menit (tetap harus nyalakan Mode Lanjutan).
 - Kedua HP harus update ke v9.4. Nama WiFi butuh izin lokasi + GPS nyala.
+- APK v9.4 sudah rilis dan version.json menunjuk ke sana.
+
+## v9.5 (2 Jan ~06:00) — tampilan ikut video referensi pemilik + izin wajib
+- `peta.js`: tema terang, ikon berwarna (gambar sendiri), kotak pastel, panel bisa digeser (kecil/setengah/penuh), tukar profil di header, halaman Peta/Perlindungan/Tempat/Kecepatan ikut tata letak referensi. Fitur tidak ditambah.
+- `assets/izin.js` + `permStatus/askPerm/openPermSettings`: di APK wajib kamera, mikrofon, notifikasi, lokasi, lokasi sepanjang waktu, bebas penghemat baterai. Tidak bisa dilewati. "Mulai otomatis" MIUI hanya tombol (tidak bisa dicek).
+- Dites di browser dengan data tiruan; HP fisik BELUM.

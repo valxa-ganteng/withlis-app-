@@ -1119,6 +1119,53 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        /* Status semua izin wajib, dibaca layar izin di web. */
+        @JavascriptInterface
+        public String permStatus() {
+            org.json.JSONObject o = new org.json.JSONObject();
+            try {
+                o.put("camera", granted(Manifest.permission.CAMERA));
+                o.put("mic", granted(Manifest.permission.RECORD_AUDIO));
+                o.put("notif", androidx.core.app.NotificationManagerCompat.from(MainActivity.this).areNotificationsEnabled());
+                o.put("location", granted(Manifest.permission.ACCESS_FINE_LOCATION));
+                o.put("background", Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION));
+                o.put("battery", batteryExempt());
+            } catch (org.json.JSONException ignored) { }
+            return o.toString();
+        }
+
+        private boolean granted(String permission) {
+            return ContextCompat.checkSelfPermission(MainActivity.this, permission) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @JavascriptInterface
+        public void askPerm(String name) {
+            runOnUiThread(() -> {
+                if (!calledFromPage()) return;
+                switch (name) {
+                    case "camera": requestPermissions(new String[]{Manifest.permission.CAMERA}, 78); break;
+                    case "mic": requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 78); break;
+                    case "notif":
+                        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 78);
+                        else openAppSettings();
+                        break;
+                    case "location": askPeta(); break;
+                    case "background":
+                        if (Build.VERSION.SDK_INT >= 29) requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 78);
+                        break;
+                    case "battery": requestBatteryExempt(); break;
+                    default: break;
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openPermSettings(String name) {
+            runOnUiThread(() -> {
+                if (calledFromPage()) openAppSettings();
+            });
+        }
+
         @JavascriptInterface
         public boolean batteryExempt() {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
