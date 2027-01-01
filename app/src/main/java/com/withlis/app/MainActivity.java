@@ -321,6 +321,7 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onPageStarted(WebView v, String url, android.graphics.Bitmap favicon) {
+                try { currentOrigin = originKey(Uri.parse(url)); } catch (Exception e) { currentOrigin = null; }
                 super.onPageStarted(v, url, favicon);
                 // halaman lain (link keluar yang sempat dimuat) tidak pernah
                 // boleh memakai jembatan native; halaman Withlis set lagi saat load.
@@ -345,6 +346,7 @@ public class MainActivity extends AppCompatActivity {
                 if (pendingAuthQuery != null || pendingAuthError != null) deliverAuth();
                 deliverHash();
                 injectPageTheme();
+                applyContentInsets();
             }
 
             @Override
@@ -413,8 +415,8 @@ public class MainActivity extends AppCompatActivity {
         // dengan latar halaman, bukan warna solid --app-bg yang terlihat putih.
         int topColor = barTopColor();
         int bottomColor = barBottomColor();
-        window.setStatusBarColor(topColor);
-        window.setNavigationBarColor(bottomColor);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setNavigationBarDividerColor(Color.TRANSPARENT);
         }
@@ -422,8 +424,8 @@ public class MainActivity extends AppCompatActivity {
                 WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
             // ikon mengikuti warna bar yang benar-benar dipakai (warna latar)
-            boolean lightStatusIcons = call || isDarkColor(topColor);
-            boolean lightNavIcons = call || isDarkColor(bottomColor);
+            boolean lightStatusIcons = call || dark;
+            boolean lightNavIcons = call || dark;
             controller.setAppearanceLightStatusBars(!lightStatusIcons);
             controller.setAppearanceLightNavigationBars(!lightNavIcons);
             boolean immersive = nativeCallActive || pageFullScreen;
@@ -459,10 +461,11 @@ public class MainActivity extends AppCompatActivity {
                 bottom = bars.bottom;
             }
         }
-        boolean full = nativeCallActive || pageFullScreen;
-        // Halaman biasa tetap di-padding. Pada full-screen konten berada di
-        // belakang bar dan inset diteruskan ke JS/custom view agar kontrol aman.
-        contentRoot.setPadding(0, full ? 0 : top, 0, full ? 0 : bottom);
+        // Halaman selalu sampai di belakang bar; jaraknya diatur CSS dari inset.
+        // Saat keyboard muncul, konten diangkat setinggi keyboard.
+        int keyboard = insets == null ? 0 : insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+        contentRoot.setPadding(0, 0, 0, keyboard);
+        if (keyboard > 0) bottom = 0;
         if (fullscreenView != null) fullscreenView.setPadding(0, top, 0, bottom);
         if (web != null) {
             float density = getResources().getDisplayMetrics().density;
@@ -473,7 +476,7 @@ public class MainActivity extends AppCompatActivity {
                         + cssTop + "," + cssBottom + ")", null);
             } else {
                 web.evaluateJavascript("window.__withlisSetPageInsets&&window.__withlisSetPageInsets("
-                        + cssTop + "," + cssBottom + "," + pageFullScreen + ")", null);
+                        + cssTop + "," + cssBottom + ",true)", null);
             }
         }
     }
@@ -606,11 +609,15 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /* true hanya kalau pemanggil JS berasal dari halaman Withlis yang sedang aktif. */
+    private volatile String currentOrigin;
+
     private boolean calledFromPage() {
         String t = trustedOrigin;
         if (t == null || web == null) return false;
-        String cur = null;
-        try { cur = originKey(Uri.parse(web.getUrl())); } catch (Exception ignored) {}
+        String cur = currentOrigin;
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            try { cur = originKey(Uri.parse(web.getUrl())); } catch (Exception ignored) {}
+        }
         return cur != null && cur.equals(t);
     }
 

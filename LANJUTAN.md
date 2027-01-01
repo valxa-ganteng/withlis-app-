@@ -33,3 +33,9 @@ Peta asli (ubin), server Supabase asli, HP fisik, izin "sepanjang waktu", layana
 2. Peringatan tiba/ngebut/dekat saat app tertutup (sekarang hanya saat terbuka).
 3. Laporan tidur/harian dari ell-ubill (di sana juga belum jadi).
 4. Kode pairing `KITA-XXX` mudah ditebak: perpanjang (perlu migrasi, tanya pemilik).
+
+## v9.1 — permintaan pemilik (2 Jan 04:57)
+1. Peta jadi tab ke-4 (Wishlist · Patungan · Peta · Kita), langsung terbuka.
+2. Layar penuh: bar atas & bawah transparan mengikuti latar.
+3. Foto profil GIF tampil di peta dan tersinkron.
+4. Semua fitur peta ell-ubill dibawa. Rilis APK baru.
