@@ -14,8 +14,8 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 811
-        versionName = "8.1.1"
+        versionCode = 820
+        versionName = "8.2.0"
     }
 
     signingConfigs {
@@ -139,7 +139,7 @@ val syncWebAssets by tasks.registering(Copy::class) {
             }
             html.writeText(h)
             val sw = File(target, "sw.js")
-            var s = sw.readText().replace("withlis-v23", "withlis-v24")
+            var s = sw.readText().replace("withlis-v23", "withlis-v25")
             s = s.replace("""  "./assets/screens.js",""", """  "./assets/screens.js",
   "./assets/maps.css",
   "./assets/maps.js",
