@@ -14,6 +14,8 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
+import android.net.wifi.WifiManager;
+import android.telephony.TelephonyManager;
 import android.os.BatteryManager;
 import android.webkit.GeolocationPermissions;
 import android.content.IntentFilter;
@@ -1085,11 +1087,30 @@ public class MainActivity extends AppCompatActivity {
                 NetworkCapabilities caps = cm != null ? cm.getNetworkCapabilities(cm.getActiveNetwork()) : null;
                 boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
                 boolean wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                String network = online ? (wifi ? "WiFi" : "Cell") : "Offline";
+                if (online && wifi) {
+                    try {
+                        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                        String ssid = wm != null && wm.getConnectionInfo() != null ? wm.getConnectionInfo().getSSID() : null;
+                        if (ssid != null) {
+                            ssid = ssid.replace("\\", "").replace("\"", "").trim();
+                            if (!ssid.isEmpty() && !ssid.equals("<unknown ssid>"))
+                                network = ssid.length() > 12 ? ssid.substring(0, 11) + "…" : ssid;
+                        }
+                    } catch (Exception ignored) {}
+                } else if (online) {
+                    try {
+                        TelephonyManager tm = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
+                        String operator = tm != null ? tm.getNetworkOperatorName() : null;
+                        if (operator != null && !operator.trim().isEmpty())
+                            network = operator.length() > 12 ? operator.substring(0, 11) + "…" : operator;
+                    } catch (Exception ignored) {}
+                }
                 out.put("battery", level >= 0 ? level : JSONObject.NULL);
                 out.put("charging", charging);
                 out.put("online", online);
                 out.put("wifi", wifi);
-                out.put("network", online ? (wifi ? "WiFi" : "Cell") : "Offline");
+                out.put("network", network);
             } catch (Exception ignored) {}
             return out.toString();
         }
