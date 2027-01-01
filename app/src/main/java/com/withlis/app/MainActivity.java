@@ -12,6 +12,12 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
+import android.os.BatteryManager;
+import android.webkit.GeolocationPermissions;
+import android.content.IntentFilter;
+import org.json.JSONObject;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -120,6 +126,8 @@ public class MainActivity extends AppCompatActivity {
     /* Sidik latar halaman terakhir (origin): hanya origin ini yang boleh
        memanggil jembatan WithlisNative. */
     private volatile String trustedOrigin = null;
+    private GeolocationPermissions.Callback pendingGeoCallback;
+    private String pendingGeoOrigin = null;
 
     private final ActivityResultLauncher<String> notifPerm =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {});
@@ -128,7 +136,23 @@ public class MainActivity extends AppCompatActivity {
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
                 if (granted) readLocation();
                 else sendLocation(null);
+                completeGeoPermission(granted);
             });
+
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void completeGeoPermission(boolean granted) {
+        GeolocationPermissions.Callback callback = pendingGeoCallback;
+        String origin = pendingGeoOrigin;
+        pendingGeoCallback = null;
+        pendingGeoOrigin = null;
+        if (callback != null && origin != null) callback.invoke(origin, granted, false);
+    }
 
     /* Lokasi kasar untuk latar "Ikut Cuaca". Hasil: window.__withlisLocation(lat, lon). */
     @SuppressLint("MissingPermission")
@@ -204,6 +228,7 @@ public class MainActivity extends AppCompatActivity {
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
+        s.setGeolocationEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -229,6 +254,18 @@ public class MainActivity extends AppCompatActivity {
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
 
         web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                runOnUiThread(() -> {
+                    if (!isTrustedOrigin(origin)) { callback.invoke(origin, false, false); return; }
+                    if (hasLocationPermission()) { callback.invoke(origin, true, false); return; }
+                    if (pendingGeoCallback != null) { callback.invoke(origin, false, false); return; }
+                    pendingGeoOrigin = origin;
+                    pendingGeoCallback = callback;
+                    locationPerm.launch(Manifest.permission.ACCESS_FINE_LOCATION);
+                });
+            }
+
             @Override
             public void onShowCustomView(View view, WebChromeClient.CustomViewCallback callback) {
                 runOnUiThread(() -> showFullscreen(view, callback));
@@ -1029,13 +1066,32 @@ public class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void requestLocation() {
             runOnUiThread(() -> {
-                if (ContextCompat.checkSelfPermission(MainActivity.this,
-                        Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                    readLocation();
-                } else {
-                    locationPerm.launch(Manifest.permission.ACCESS_COARSE_LOCATION);
-                }
+                if (hasLocationPermission()) readLocation();
+                else locationPerm.launch(Manifest.permission.ACCESS_FINE_LOCATION);
             });
+        }
+
+        @JavascriptInterface
+        public String deviceStatus() {
+            JSONObject out = new JSONObject();
+            try {
+                BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+                int level = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : -1;
+                Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                int status = battery != null ? battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1) : -1;
+                boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL;
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                NetworkCapabilities caps = cm != null ? cm.getNetworkCapabilities(cm.getActiveNetwork()) : null;
+                boolean online = caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                boolean wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                out.put("battery", level >= 0 ? level : JSONObject.NULL);
+                out.put("charging", charging);
+                out.put("online", online);
+                out.put("wifi", wifi);
+                out.put("network", online ? (wifi ? "WiFi" : "Cell") : "Offline");
+            } catch (Exception ignored) {}
+            return out.toString();
         }
 
         @JavascriptInterface
