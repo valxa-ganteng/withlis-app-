@@ -83,7 +83,7 @@ val syncWebAssets by tasks.registering(Copy::class) {
         val mapsOverlay = layout.projectDirectory.dir("src/main/maps-overlay")
         if (mapsOverlay.asFile.isDirectory) {
             copy {
-                from(mapsOverlay)
+                from(mapsOverlay) { exclude("screens-maps.fragment.js") }
                 into(webDest)
             }
             val target = webDest.asFile
@@ -110,28 +110,40 @@ val syncWebAssets by tasks.registering(Copy::class) {
             patch("assets/screens.js", "    home: home,", "    maps: maps,\n    home: home,")
             patch("assets/app.js",
                 """    else if (r.name === "home") html = Screens.home();""",
-                """    else if (r.name === "home") html = Screens.home();\n    else if (r.name === "maps") html = Screens.maps();"""
+                """    else if (r.name === "home") html = Screens.home();
+    else if (r.name === "maps") html = Screens.maps();"""
             )
             patch("assets/app.js",
                 """    appEl.innerHTML = html;""",
-                """    if (window.WithlisMaps && WithlisMaps.unmount) WithlisMaps.unmount();\n    appEl.innerHTML = html;"""
+                """    if (window.WithlisMaps && WithlisMaps.unmount) WithlisMaps.unmount();
+    appEl.innerHTML = html;"""
             )
             patch("assets/app.js",
-                """  function bindScreen(r) {\n    fitMedia();""",
-                """  function bindScreen(r) {\n    fitMedia();\n    if (r.name === "maps" && window.WithlisMaps) WithlisMaps.mount();"""
+                """  function bindScreen(r) {
+    fitMedia();""",
+                """  function bindScreen(r) {
+    fitMedia();
+    if (r.name === "maps" && window.WithlisMaps) WithlisMaps.mount();"""
             )
             val html = File(target, "index.html")
             var h = html.readText()
             if (!h.contains("assets/maps.css")) {
-                h = h.replace("</head>", """  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">\n  <link rel="stylesheet" href="assets/maps.css">\n</head>""")
+                h = h.replace("</head>", """  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
+  <link rel="stylesheet" href="assets/maps.css">
+</head>""")
             }
             if (!h.contains("assets/maps.js")) {
-                h = h.replace("""  <script src="assets/app.js"></script>""", """  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>\n  <script src="assets/maps.js"></script>\n  <script src="assets/app.js"></script>""")
+                h = h.replace("""  <script src="assets/app.js"></script>""", """  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+  <script src="assets/maps.js"></script>
+  <script src="assets/app.js"></script>""")
             }
             html.writeText(h)
             val sw = File(target, "sw.js")
             var s = sw.readText().replace("withlis-v23", "withlis-v24")
-            s = s.replace("""  "./assets/screens.js",""", """  "./assets/screens.js",\n  "./assets/maps.css",\n  "./assets/maps.js",\n  "./assets/maps-icons.svg",""")
+            s = s.replace("""  "./assets/screens.js",""", """  "./assets/screens.js",
+  "./assets/maps.css",
+  "./assets/maps.js",
+  "./assets/maps-icons.svg",""")
             sw.writeText(s)
         }
     }
