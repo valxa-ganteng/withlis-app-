@@ -61,3 +61,10 @@
  .maps-protection-actions--four small{font-size:8px}
  .maps-protection-actions--four b{font-size:7px}
 }
+
+/* Free OSM map labels and attribution */
+.maps-attribution{color:#64748b;text-decoration:none;font-size:9px;font-weight:600}
+.maps-attribution:focus,.maps-attribution:hover{text-decoration:underline;color:#475569}
+.maps-layer-grid--free{grid-template-columns:minmax(0,1fr)}
+.maps-layer-choice--active{display:block;width:100%;border-color:#8b6cf6;background:#f4efff;cursor:default}
+.maps-layer-choice--active .maps-layer-preview{height:82px}

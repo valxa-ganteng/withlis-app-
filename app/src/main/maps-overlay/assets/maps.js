@@ -2,7 +2,9 @@
 (function(){
 "use strict";
 var KEY="withlis.maps.v1",active=false,root,map,base,users,placesLayer,marker,acc,watch=null,timer=null,frame=0,canvas,ctx,panel,modal,draft=null,picking=false,pickerTimer=null;
-var current=null,address="Mencari alamat...",lastGeo=null,weatherCode=0,weather="Lihat cuaca",weatherBusy=false,following=true,expanded=false,dateFilter=today();
+var current=null,address="Mencari alamat...",lastGeo=null,weatherCode=0,weather="Lihat cuaca",weatherBusy=false,following=true,expanded=false,suppressSheetClick=false,previewMode=false,profileSubscribed=false,dateFilter=today();
+var lastReverseAt=0,lastSpeedNoticeAt=0,lastBatteryNoticeAt=0,lastSleepNoticeKey="";
+var nominatimQueue=Promise.resolve(),lastNominatimAt=0;
 var device={battery:null,charging:false,online:navigator.onLine,network:navigator.onLine?"Online":"Offline"};
 var TYPES=[["bawaan","📍","Bawaan"],["rumah","🏠","Rumah"],["sekolah","🏫","Sekolah"],["kerja","🏢","Tempat Kerja"],["bandara","✈️","Bandara"],["stasiun","🚉","Stasiun"],["super","🛒","Supermarket"],["mini","🏪","Minimarket"],["gym","🏋️","Gym"],["minum","🧋","Minuman"],["kopi","☕","Kopi"],["bar","🍸","Batang"],["resto","🍽️","Restoran"],["pantai","🏖️","Pantai"],["konser","🎤","Konser"],["taman","🌳","Taman"],["museum","🏛️","Museum"],["hiburan","🎡","Taman Hiburan"]];
 function today(d){d=d||new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
@@ -19,13 +21,31 @@ function type(k){for(var i=0;i<TYPES.length;i++)if(TYPES[i][0]===k)return TYPES[
 function dist(a,b){if(!a||!b)return Infinity;var r=Math.PI/180,dl=(b.lat-a.lat)*r,dg=(b.lng-a.lng)*r,x=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dg/2)**2;return 6371000*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
 function clock(v){var d=new Date(Number(v)||0);return isNaN(d)? "--:--":d.toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"});}
 function dur(m){return m<60?Math.max(0,m)+"min":m<1440?Math.floor(m/60)+"j":Math.floor(m/1440)+"d";}
-function key(){return String(window.WITHLIS_MAPTILER_KEY||"").trim();}
+function nominatimFetch(url){
+ var task=nominatimQueue.then(function(){
+  var wait=Math.max(0,1200-(Date.now()-lastNominatimAt));
+  return new Promise(function(resolve){setTimeout(resolve,wait);}).then(function(){
+   lastNominatimAt=Date.now();
+   return fetch(url,{headers:{Accept:"application/json"}});
+  });
+ });
+ nominatimQueue=task.then(function(){},function(){});
+ return task;
+}
+function notifyAlert(title,body,tag){
+ var shown=false;
+ try{if(window.Notify&&Notify.show)shown=Notify.show(title,body,{url:"#/maps",tag:tag||"maps-alert"});}catch(_){}
+ if(!shown)msg(body);
+}
 function mount(){
 unmount();root=document.getElementById("maps-screen");if(!root)return;active=true;panel=document.getElementById("maps-panel-body");modal=document.getElementById("maps-modal-root");canvas=document.getElementById("maps-weather");ctx=canvas&&canvas.getContext("2d");
 if(!window.L){var er=document.getElementById("maps-map-error");if(er)er.hidden=false;return;}
-var start=state.lat!=null&&state.lng!=null?[state.lat,state.lng]:[-6.9175,107.6191];
-map=L.map("maps-canvas",{zoomControl:false,attributionControl:true,scrollWheelZoom:true}).setView(start,state.lat!=null?16.5:12);
-users=L.layerGroup().addTo(map);placesLayer=L.layerGroup().addTo(map);setLayer(state.satellite?"satellite":"default",true);
+var hasLastLocation=state.lat!=null&&state.lng!=null;
+previewMode=!hasLastLocation;
+address=hasLastLocation?"Lokasi terakhir tersimpan — aktifkan GPS untuk pembaruan.":"Pratinjau Padang — aktifkan GPS untuk lokasi perangkat.";
+var start=hasLastLocation?[state.lat,state.lng]:[-0.9471,100.4172];
+map=L.map("maps-canvas",{zoomControl:false,attributionControl:true,scrollWheelZoom:true}).setView(start,hasLastLocation?16.5:13);
+users=L.layerGroup().addTo(map);placesLayer=L.layerGroup().addTo(map);setLayer("default",true);
 map.on("dragstart",function(){following=false;});map.on("moveend",function(){if(picking)queuePicker();});
 root.querySelectorAll("[data-map-action]").forEach(function(b){b.addEventListener("click",function(e){action(b.dataset.mapAction,b,e);});});
 var sheetHandle=root.querySelector(".maps-sheet-handle"),touchStartY=null;
@@ -44,10 +64,14 @@ panel.addEventListener("click",function(e){var b=e.target.closest("[data-map-act
 panel.addEventListener("change",function(e){if(e.target.id==="maps-history-date"){dateFilter=e.target.value||today();renderHistory();}});
 modal.addEventListener("click",function(e){var b=e.target.closest("[data-map-action]");if(b)action(b.dataset.mapAction,b,e);});
 modal.addEventListener("input",function(e){if(e.target.id==="maps-place-radius"){var l=document.getElementById("maps-place-radius-label");if(l)l.textContent=e.target.value+" m";}});
-renderPanel();drawPlaces();refreshStatus();timer=setInterval(refreshStatus,5000);window.addEventListener("resize",resizeCanvas);resizeCanvas();animateWeather();if(state.sharing)startWatch();
+renderPanel();drawPlaces();refreshStatus();timer=setInterval(refreshStatus,5000);window.addEventListener("resize",resizeCanvas);resizeCanvas();animateWeather();
+if(!profileSubscribed&&window.Store&&typeof Store.subscribe==="function"){
+ Store.subscribe(function(){if(!active)return;update();if(current)renderUser();});profileSubscribed=true;
+}
+if(state.sharing)startWatch();
 }
 function unmount(){active=false;if(watch!=null&&navigator.geolocation)try{navigator.geolocation.clearWatch(watch);}catch(_){}watch=null;if(timer)clearInterval(timer);timer=null;if(frame)cancelAnimationFrame(frame);frame=0;if(pickerTimer)clearTimeout(pickerTimer);pickerTimer=null;window.removeEventListener("resize",resizeCanvas);if(map)try{map.remove();}catch(_){}map=null;base=null;users=null;placesLayer=null;marker=null;acc=null;root=panel=modal=canvas=ctx=null;picking=false;draft=null;}
-function action(a,b,e){if(e)e.preventDefault();if(a==="center")center();else if(a==="refresh"){refreshStatus();if(state.sharing)startWatch(true);else once();}else if(a==="layers")layers();else if(a==="streetview")street();else if(a==="open-google")openGoogle();else if(a==="share-toggle")toggleShare();else if(a==="sheet"){if(suppressSheetClick){suppressSheetClick=false;return;}expanded=!expanded;document.getElementById("maps-sheet").classList.toggle("is-expanded",expanded);}else if(a==="add-place")editPlace(null);else if(a==="edit-place")editPlace(+b.dataset.index);else if(a==="delete-place")deletePlace(+b.dataset.index);else if(a==="go-place")goPlace(+b.dataset.index);else if(a==="history-point")goHistory(+b.dataset.index);else if(a==="layer-default")setLayer("default");else if(a==="layer-satellite")setLayer("satellite");else if(a==="toggle-speed"){state.speed=!state.speed;save();renderPanel();}else if(a==="toggle-status"){state.status=!state.status;save();renderPanel();}else if(a==="protection")openProtection();else if(a==="location-permission")openLocationPermission();else if(a==="places-alerts")openPlacesAlerts();else if(a==="speed-alert")openSpeedAlert();else if(a==="near-alert")openNearAlert();else if(a==="sleep-alert")openSleepAlert();else if(a==="battery-alert"){state.baton=!state.baton;save();renderPanel();openProtection();}else if(a==="toggle-place")togglePlace(+b.dataset.index);else if(a==="day-history"){dateFilter=today();var hd=document.getElementById("maps-history-date");if(hd)hd.value=dateFilter;renderHistory();msg("Riwayat hari ini ditampilkan");}else if(a==="daily-report")msg("Laporan harian: Segera hadir");else if(a==="enable-location")toggleShare(true);else if(a==="save-speed-alert"||a==="save-near-alert"||a==="save-sleep-alert")saveProtectionSetting();else if(a==="pick-place")pickPlace();else if(a==="search-place")searchPlace();else if(a==="cancel-picker")closePicker();else if(a==="confirm-picker")confirmPicker();else if(a==="save-place")savePlace();else if(a==="close-modal")closeModal();}
+function action(a,b,e){if(e)e.preventDefault();if(a==="center")center();else if(a==="refresh"){refreshStatus();if(state.sharing)startWatch(true);else once();}else if(a==="layers")layers();else if(a==="streetview")street();else if(a==="open-google")openGoogle();else if(a==="share-toggle")toggleShare();else if(a==="sheet"){if(suppressSheetClick){suppressSheetClick=false;return;}expanded=!expanded;document.getElementById("maps-sheet").classList.toggle("is-expanded",expanded);}else if(a==="add-place")editPlace(null);else if(a==="edit-place")editPlace(+b.dataset.index);else if(a==="delete-place")deletePlace(+b.dataset.index);else if(a==="go-place")goPlace(+b.dataset.index);else if(a==="history-point")goHistory(+b.dataset.index);else if(a==="layer-default")setLayer("default");else if(a==="toggle-speed"){state.speed=!state.speed;save();renderPanel();}else if(a==="toggle-status"){state.status=!state.status;save();renderPanel();}else if(a==="protection")openProtection();else if(a==="location-permission")openLocationPermission();else if(a==="places-alerts")openPlacesAlerts();else if(a==="speed-alert")openSpeedAlert();else if(a==="near-alert")openNearAlert();else if(a==="sleep-alert")openSleepAlert();else if(a==="battery-alert"){state.baton=!state.baton;save();renderPanel();openProtection();}else if(a==="toggle-place")togglePlace(+b.dataset.index);else if(a==="day-history"){dateFilter=today();var hd=document.getElementById("maps-history-date");if(hd)hd.value=dateFilter;renderHistory();msg("Riwayat hari ini ditampilkan");}else if(a==="daily-report")msg("Laporan harian: Segera hadir");else if(a==="enable-location")toggleShare(true);else if(a==="save-speed-alert"||a==="save-near-alert"||a==="save-sleep-alert")saveProtectionSetting();else if(a==="pick-place")pickPlace();else if(a==="search-place")searchPlace();else if(a==="cancel-picker")closePicker();else if(a==="confirm-picker")confirmPicker();else if(a==="save-place")savePlace();else if(a==="close-modal")closeModal();}
 function openProtection(){
  if(!modal)return;
  modal.innerHTML='<div class="maps-modal-backdrop" data-map-action="close-modal"></div><section class="maps-modal-sheet" role="dialog" aria-modal="true" aria-label="Perlindungan Langsung"><header class="maps-modal-head"><div><h2>Perlindungan Langsung</h2><p>Pengaturan perlindungan dari Ell-Ubill</p></div><button class="maps-icon-button" data-map-action="close-modal">×</button></header>'+
@@ -96,25 +120,103 @@ function saveProtectionSetting(){
  save();closeModal();renderPanel();
 }
 function togglePlace(i){var p=state.places[i];if(!p)return;p.on=p.on===false;save();if(modal)openPlacesAlerts();renderPanel();renderPlaces();}
-function setLayer(mode,silent){if(!map)return;var k=key();if(base)map.removeLayer(base);if(k){base=L.tileLayer(mode==="satellite"?"https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}{r}.jpg?key="+encodeURIComponent(k):"https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}{r}.png?key="+encodeURIComponent(k),{maxZoom:20,attribution:"© MapTiler © OpenStreetMap"});state.satellite=mode==="satellite";}else{base=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"});state.satellite=false;if(mode==="satellite"&&!silent)msg("Mode satelit perlu KUNCI_PETA Ell-Ubill. OSM tetap digunakan.");}base.addTo(map);save();var n=document.getElementById("maps-layer-normal"),s=document.getElementById("maps-layer-satellite");if(n)n.setAttribute("aria-pressed",String(!state.satellite));if(s)s.setAttribute("aria-pressed",String(state.satellite));}
-function layers(){if(!modal)return;modal.innerHTML='<div class="maps-modal-backdrop" data-map-action="close-modal"></div><section class="maps-modal-sheet" role="dialog" aria-modal="true"><header class="maps-modal-head"><div><h2>Jenis peta</h2><p>Pengaturan lapisan Ell-Ubill</p></div><button class="maps-icon-button" data-map-action="close-modal">×</button></header><div class="maps-layer-grid"><button id="maps-layer-normal" class="maps-layer-choice" data-map-action="layer-default" aria-pressed="'+String(!state.satellite)+'"><span class="maps-layer-preview maps-preview-default"></span><strong>Default</strong></button><button id="maps-layer-satellite" class="maps-layer-choice" data-map-action="layer-satellite" aria-pressed="'+String(state.satellite)+'"><span class="maps-layer-preview maps-preview-satellite"></span><strong>Satelit</strong><small>'+(key()?"MapTiler Hybrid":"KUNCI_PETA belum disetel")+'</small></button></div><h3>Real-Time</h3><div class="maps-setting-grid"><button class="maps-setting-tile" data-map-action="toggle-speed" aria-pressed="'+String(state.speed)+'">'+icon("map-speed")+'<span>Kecepatan</span><b>'+(state.speed?"Aktif":"Mati")+'</b></button><button class="maps-setting-tile" data-map-action="toggle-status" aria-pressed="'+String(state.status)+'">'+icon("map-device")+'<span>Status</span><b>'+(state.status?"Aktif":"Mati")+'</b></button></div><p class="maps-modal-note">'+(key()?"© MapTiler © OpenStreetMap":"© OpenStreetMap. Satelit memakai kunci KUNCI_PETA dari konfigurasi Ell-Ubill.")+'</p></section>';}
+function setLayer(mode,silent){
+ if(!map)return;
+ if(base)map.removeLayer(base);
+ state.satellite=false;
+ base=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{
+  maxZoom:19,updateWhenIdle:true,keepBuffer:2,
+  attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>'
+ });
+ base.addTo(map);save();
+ var n=document.getElementById("maps-layer-normal");
+ if(n)n.setAttribute("aria-pressed","true");
+}
+function layers(){
+ if(!modal)return;
+ modal.innerHTML=
+ '<div class="maps-modal-backdrop" data-map-action="close-modal"></div>'+
+ '<section class="maps-modal-sheet" role="dialog" aria-modal="true" aria-label="Lapisan peta">'+
+ '<header class="maps-modal-head"><div><h2>Peta gratis</h2><p>Tanpa API key atau langganan peta.</p></div><button class="maps-icon-button" data-map-action="close-modal">×</button></header>'+
+ '<div class="maps-layer-grid maps-layer-grid--free"><div class="maps-layer-choice maps-layer-choice--active" aria-current="true"><span class="maps-layer-preview maps-preview-default"></span><strong>OpenStreetMap</strong><small>Gratis · memerlukan internet</small></div></div>'+
+ '<h3>Real-Time</h3>'+
+ '<div class="maps-setting-grid"><button class="maps-setting-tile" data-map-action="toggle-speed" aria-pressed="'+String(state.speed)+'">'+icon("map-speed")+'<span>Kecepatan</span><b>'+(state.speed?"Aktif":"Mati")+'</b></button>'+
+ '<button class="maps-setting-tile" data-map-action="toggle-status" aria-pressed="'+String(state.status)+'">'+icon("map-device")+'<span>Status</span><b>'+(state.status?"Aktif":"Mati")+'</b></button></div>'+
+ '<p class="maps-modal-note">Peta © OpenStreetMap contributors. Layanan tile publik memiliki batas penggunaan; hindari unduhan massal dan gunakan peta secara wajar.</p></section>';
+}
 function toggleShare(force){var v=force===true?true:!state.sharing;if(v===state.sharing)return;state.sharing=v;save();if(v)startWatch();else stopWatch();renderPanel();update();}
 function startWatch(force){if(!active||!state.sharing)return;if(watch!=null&&!force)return;if(watch!=null&&navigator.geolocation){navigator.geolocation.clearWatch(watch);watch=null;}if(!navigator.geolocation||!navigator.geolocation.watchPosition){problem("GPS tidak tersedia di perangkat ini");return;}watch=navigator.geolocation.watchPosition(onPos,onError,{enableHighAccuracy:true,maximumAge:10000,timeout:20000});problem("Meminta izin lokasi...");}
 function once(){if(navigator.geolocation&&navigator.geolocation.getCurrentPosition)navigator.geolocation.getCurrentPosition(onPos,onError,{enableHighAccuracy:true,maximumAge:10000,timeout:15000});else problem("Lokasi tidak tersedia di perangkat ini");}
 function stopWatch(){if(watch!=null&&navigator.geolocation)try{navigator.geolocation.clearWatch(watch);}catch(_){}watch=null;problem("Lokasi off");}
 function onError(e){problem(e&&e.code===1?"Izin lokasi belum diberikan":e&&e.code===2?"GPS mati atau sinyal lokasi belum ditemukan":e&&e.code===3?"GPS belum merespons. Coba segarkan.":"Lokasi belum bisa dibaca");}
 function problem(t){var el=document.getElementById("maps-location-problem");if(el)el.textContent=t;}
-function onPos(p){if(!active||!p||!p.coords)return;var c=p.coords,next={lat:+c.latitude,lng:+c.longitude,accuracy:+(c.accuracy||0),speed:c.speed==null?null:+c.speed,time:p.timestamp||Date.now()};if(!isFinite(next.lat)||!isFinite(next.lng))return;var old=current;current=next;state.lat=next.lat;state.lng=next.lng;save();renderUser();if(map&&following)map.setView([next.lat,next.lng],Math.max(map.getZoom(),16.5),{animate:!!old});if(!old||dist(old,next)>=5)record(next);if(!lastGeo||dist(lastGeo,next)>30){lastGeo={lat:next.lat,lng:next.lng};reverse(next.lat,next.lng);getWeather(next.lat,next.lng);}geofence(next);update();}
-window.__withlisLocation=function(lat,lng){if(active&&lat!=null&&lng!=null)onPos({coords:{latitude:+lat,longitude:+lng,accuracy:0,speed:null},timestamp:Date.now()});};
+function onPos(p){
+ if(!active||!p||!p.coords)return;
+ var c=p.coords,next={lat:+c.latitude,lng:+c.longitude,accuracy:+(c.accuracy||0),speed:c.speed==null?null:+c.speed,time:p.timestamp||Date.now()};
+ if(!isFinite(next.lat)||!isFinite(next.lng))return;
+ var old=current;
+ current=next;previewMode=false;state.lat=next.lat;state.lng=next.lng;save();renderUser();
+ if(map&&following)map.setView([next.lat,next.lng],Math.max(map.getZoom(),16.5),{animate:!!old});
+ if(!old||dist(old,next)>=5)record(next);
+ if(!lastGeo||dist(lastGeo,next)>150){
+  if(Date.now()-lastReverseAt>=15000){
+   lastGeo={lat:next.lat,lng:next.lng};lastReverseAt=Date.now();
+   reverse(next.lat,next.lng);getWeather(next.lat,next.lng);
+  }
+ }
+ if(state.cepaton&&next.speed!=null&&isFinite(next.speed)&&next.speed*3.6>Number(state.cepat||100)&&Date.now()-lastSpeedNoticeAt>180000){
+  lastSpeedNoticeAt=Date.now();
+  notifyAlert("Peringatan kecepatan","Kecepatan melewati batas "+Math.round(state.cepat)+" km/h.","maps-speed");
+ }
+ geofence(next);update();
+}
+window.__withlisLocation=function(lat,lng){if(active&&lat!=null&&lng!=null)onPos({coords:{latitude:+lat,longitude:+lng,accuracy:0,speed:null},timestamp:Date.now()});}
 function renderUser(){if(!map||!users||!current)return;var h='<span class="maps-user-marker">'+avatar(40)+'</span>',ic=L.divIcon({className:"maps-user-div-icon",html:h,iconSize:[50,50],iconAnchor:[25,25]});if(!marker)marker=L.marker([current.lat,current.lng],{icon:ic,zIndexOffset:900,title:profile().name||"Aku"}).addTo(users);else marker.setLatLng([current.lat,current.lng]).setIcon(ic);if(acc)users.removeLayer(acc);acc=L.circle([current.lat,current.lng],{radius:current.accuracy>0?Math.min(Math.max(current.accuracy,25),200):60,color:"#8B6CF6",weight:1,fillColor:"#8B6CF6",fillOpacity:.14}).addTo(users);}
 function record(p){var rows=state.history,now=+p.time,last=rows[rows.length-1];if(last&&now-(last.end||last.start)<180000&&dist({lat:+last.lat,lng:+last.lng},p)<100)last.end=now;else rows.push({lat:p.lat,lng:p.lng,address:address,start:now,end:now});if(rows.length>200)rows.splice(0,rows.length-200);save();renderHistory();}
-function refreshStatus(){if(!active)return;try{if(window.WithlisNative&&WithlisNative.deviceStatus){var n=JSON.parse(WithlisNative.deviceStatus()||"{}");device.battery=n.battery==null?device.battery:+n.battery;device.charging=!!n.charging;device.online=n.online==null?navigator.onLine:!!n.online;device.network=n.network||(device.online?(n.wifi?"WiFi":"Cell"):"Offline");}else{device.online=navigator.onLine;device.network=device.online?"Online":"Offline";if(navigator.connection&&navigator.connection.type)device.network=navigator.connection.type==="wifi"?"WiFi":navigator.connection.type==="cellular"?"Cell":device.network;if(navigator.getBattery)navigator.getBattery().then(function(b){if(!active)return;device.battery=Math.round(b.level*100);device.charging=b.charging;update();}).catch(function(){});}}catch(_){}update();}
-function reverse(lat,lng,forPicker){fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat="+lat+"&lon="+lng+"&accept-language=id",{headers:{Accept:"application/json"}}).then(function(r){if(!r.ok)throw Error();return r.json();}).then(function(j){var a=j.display_name||"Alamat tidak ditemukan";if(forPicker&&draft){draft.address=a;pickerAddress();return;}address=a;if(state.history.length)state.history[state.history.length-1].address=a;save();update();renderHistory();}).catch(function(){if(forPicker&&draft){draft.address="Alamat belum bisa dimuat";pickerAddress();}else{address="Alamat belum bisa dimuat";update();}});}
+function refreshStatus(){
+ if(!active)return;
+ try{
+  if(window.WithlisNative&&WithlisNative.deviceStatus){
+   var n=JSON.parse(WithlisNative.deviceStatus()||"{}");
+   device.battery=n.battery==null?device.battery:+n.battery;
+   device.charging=!!n.charging;device.online=n.online==null?navigator.onLine:!!n.online;
+   device.network=n.network||(device.online?(n.wifi?"WiFi":"Cell"):"Offline");
+  }else{
+   device.online=navigator.onLine;device.network=device.online?"Online":"Offline";
+   if(navigator.connection&&navigator.connection.type)device.network=navigator.connection.type==="wifi"?"WiFi":navigator.connection.type==="cellular"?"Cell":device.network;
+   if(navigator.getBattery)navigator.getBattery().then(function(b){if(!active)return;device.battery=Math.round(b.level*100);device.charging=!!b.charging;update();checkScheduledAlerts();}).catch(function(){});
+  }
+ }catch(_){}
+ update();checkScheduledAlerts();
+}
+function checkScheduledAlerts(){
+ if(!active)return;
+ var now=Date.now();
+ if(state.baton&&device.battery!=null&&device.battery<=20&&!device.charging&&now-lastBatteryNoticeAt>21600000){
+  lastBatteryNoticeAt=now;notifyAlert("Baterai lemah","Baterai perangkat tersisa "+device.battery+"%.","maps-battery");
+ }
+ var d=new Date(),minute=d.getHours()*60+d.getMinutes(),sleepKey=today()+"-"+state.tidur;
+ if(state.ingatTidur&&minute===Number(state.tidur)&&lastSleepNoticeKey!==sleepKey){
+  lastSleepNoticeKey=sleepKey;notifyAlert("Waktunya istirahat","Ini waktu tidur yang kamu atur di Withlis.","maps-sleep");
+ }
+}
+function reverse(lat,lng,forPicker){
+ var url="https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat="+encodeURIComponent(lat)+"&lon="+encodeURIComponent(lng)+"&accept-language=id";
+ nominatimFetch(url).then(function(r){if(!r.ok)throw Error();return r.json();}).then(function(j){
+  var a=j.display_name||"Alamat tidak ditemukan";
+  if(forPicker&&draft){draft.address=a;pickerAddress();return;}
+  address=a;if(state.history.length)state.history[state.history.length-1].address=a;
+  save();update();renderHistory();
+ }).catch(function(){
+  if(forPicker&&draft){draft.address="Alamat belum bisa dimuat";pickerAddress();}
+  else{address="Alamat belum bisa dimuat";update();}
+ });
+}
 function getWeather(lat,lng){if(weatherBusy)return;weatherBusy=true;fetch("https://api.open-meteo.com/v1/forecast?latitude="+lat+"&longitude="+lng+"&current=temperature_2m,weather_code").then(function(r){if(!r.ok)throw Error();return r.json();}).then(function(j){if(!j.current)return;weatherCode=+j.current.weather_code;weather=(weatherCode===0?"Cerah":weatherCode<=3?"Berawan":weatherCode<=48?"Berkabut":weatherCode>=95?"Badai":"Hujan")+" "+Math.round(j.current.temperature_2m)+"°";update();}).catch(function(){}).finally(function(){weatherBusy=false;});}
 function inside(p){return current&&typeof p.lat==="number"&&typeof p.lng==="number"&&dist(current,p)<=+(p.radius||100);}
 function isInside(){for(var i=0;i<state.places.length;i++)if(inside(state.places[i]))return state.places[i];return null;}
-function geofence(p){state.places.forEach(function(x){var now=inside(x),was=x._inside;if(was===undefined){x._inside=now;return;}if(was!==now){x._inside=now;save();if(x.on!==false&&(now?x.tiba!==false:x.pergi!==false)){var text=(now?"Tiba di ":"Meninggalkan ")+(x.name||type(x.icon)[2]);if(window.Notify&&Notify.local)Notify.local("Peringatan lokasi",text,"#/maps");else msg(text);}}});drawPlaces();renderPlaces();update();}
-function update(){if(!active)return;var n=document.getElementById("maps-user-name"),av=document.getElementById("maps-user-avatar");if(n)n.textContent=profile().name||"Aku";if(av)av.innerHTML=avatar(40);var set=function(id,t){var e=document.getElementById(id);if(e)e.textContent=t;};set("maps-address",address);set("maps-weather-label",weather);set("maps-battery-value",device.battery==null?"--%":device.battery+"%");set("maps-network-value",device.online?device.network:"Offline");set("maps-location-problem",state.sharing&&current?"Lokasi aktif":state.sharing?"Mencari GPS...":"Lokasi off");set("maps-share-label",state.sharing?"Lokasi aktif":"Aktifkan lokasi");var sw=document.getElementById("maps-share-toggle");if(sw)sw.setAttribute("aria-checked",String(state.sharing));var b=document.getElementById("maps-battery-icon");if(b)b.classList.toggle("is-charging",device.charging);var ni=document.getElementById("maps-network-icon");if(ni)ni.classList.toggle("is-offline",!device.online);var sp=document.getElementById("maps-speed-box"),sv=document.getElementById("maps-speed-value");if(sp)sp.hidden=!state.speed||!current||current.speed==null;if(sv&&current&&current.speed!=null)sv.textContent=Math.round(current.speed*3.6)+" km/h";var sr=document.getElementById("maps-status-row");if(sr)sr.hidden=!state.status;var stay=document.getElementById("maps-stay"),insideNow=isInside();if(stay)stay.textContent=current?(insideNow?"Di "+insideNow.name:"Di luar tempat tersimpan"):"Menunggu lokasi";}
+function geofence(p){state.places.forEach(function(x){var now=inside(x),was=x._inside;if(was===undefined){x._inside=now;return;}if(was!==now){x._inside=now;save();if(x.on!==false&&(now?x.tiba!==false:x.pergi!==false)){var text=(now?"Tiba di ":"Meninggalkan ")+(x.name||type(x.icon)[2]);notifyAlert("Peringatan lokasi",text,"maps-place");}}});drawPlaces();renderPlaces();update();}
+function update(){if(!active)return;var n=document.getElementById("maps-user-name"),av=document.getElementById("maps-user-avatar");if(n)n.textContent=profile().name||"Aku";if(av)av.innerHTML=avatar(40);var set=function(id,t){var e=document.getElementById(id);if(e)e.textContent=t;};set("maps-address",address);set("maps-address-title",previewMode?(state.lat!=null?"Lokasi terakhir tersimpan":"Lokasi pratinjau Padang"):"Lokasi perangkat");set("maps-weather-label",weather);set("maps-battery-value",device.battery==null?"--%":device.battery+"%");set("maps-network-value",device.online?device.network:"Offline");set("maps-location-problem",state.sharing&&current?"Lokasi aktif":state.sharing?"Mencari GPS...":"Lokasi off");set("maps-share-label",state.sharing?"Lokasi aktif":"Aktifkan lokasi");var sw=document.getElementById("maps-share-toggle");if(sw)sw.setAttribute("aria-checked",String(state.sharing));var b=document.getElementById("maps-battery-icon");if(b)b.classList.toggle("is-charging",device.charging);var ni=document.getElementById("maps-network-icon");if(ni)ni.classList.toggle("is-offline",!device.online);var sp=document.getElementById("maps-speed-box"),sv=document.getElementById("maps-speed-value");if(sp)sp.hidden=!state.speed||!current||current.speed==null;if(sv&&current&&current.speed!=null)sv.textContent=Math.round(current.speed*3.6)+" km/h";var sr=document.getElementById("maps-status-row");if(sr)sr.hidden=!state.status;var stay=document.getElementById("maps-stay"),insideNow=isInside();if(stay)stay.textContent=current?(insideNow?"Di "+insideNow.name:"Di luar tempat tersimpan"):"Menunggu lokasi";}
 function renderPanel(){
  if(!panel)return;
  var p=profile(),here=isInside();
@@ -122,7 +224,7 @@ function renderPanel(){
  panel.innerHTML=
  '<div class="maps-person-row"><div id="maps-user-avatar">'+avatar(40)+'</div><div class="maps-person-copy"><strong id="maps-user-name">'+esc(p.name||"Aku")+'</strong><button class="maps-weather-pill" data-map-action="refresh"><span class="material-symbols-outlined">wb_sunny</span><span id="maps-weather-label">'+esc(weather)+'</span></button></div><button class="maps-refresh-button" data-map-action="refresh">'+icon("map-refresh")+'</button></div>'+
  '<div id="maps-status-row" class="maps-device-row"'+(state.status?"":" hidden")+'><div class="maps-device-cell"><span id="maps-battery-icon" class="maps-status-icon">'+icon("map-battery")+'</span><span id="maps-battery-value">'+(device.battery==null?"--%":device.battery+"%")+'</span></div><div class="maps-device-cell"><span id="maps-network-icon" class="maps-status-icon">'+icon("map-signal")+'</span><span id="maps-network-value">'+esc(device.network)+'</span></div><div class="maps-device-cell maps-location-state"><span class="material-symbols-outlined">my_location</span><span id="maps-location-problem">'+(state.sharing?(current?"Lokasi aktif":"Mencari GPS..."):"Lokasi off")+'</span></div></div>'+
- '<div class="maps-address-card"><span class="maps-address-icon material-symbols-outlined">location_on</span><button class="maps-address-copy" data-map-action="open-google"><strong>Lokasi saat ini</strong><span id="maps-address">'+esc(address)+'</span></button><button class="maps-add-quick" data-map-action="add-place">+</button></div>'+
+ '<div class="maps-address-card"><span class="maps-address-icon material-symbols-outlined">location_on</span><button class="maps-address-copy" data-map-action="open-google"><strong id="maps-address-title">'+(previewMode?(state.lat!=null?"Lokasi terakhir tersimpan":"Lokasi pratinjau Padang"):"Lokasi perangkat")+'</strong><span id="maps-address">'+esc(address)+'</span></button><button class="maps-add-quick" data-map-action="add-place">+</button></div>'+
  '<div class="maps-protection-card"><div class="maps-protection-head"><div><strong>Perlindungan aman</strong><span id="maps-stay">'+(current?(here?"Di "+here.name:"Di luar tempat tersimpan"):"Menunggu lokasi")+'</span></div><span class="maps-active-count">'+activeCount+'/4 Aktif</span><button class="maps-protection-more" data-map-action="protection">•••</button></div>'+
  '<div class="maps-protection-actions maps-protection-actions--four"><button data-map-action="places-alerts"><span>📍</span><small>Tempat</small><b>Pengaturan '+state.places.length+'</b></button><button data-map-action="speed-alert"><span>🚗</span><small>Kecepatan</small><b>'+(state.cepaton?Math.round(state.cepat)+" km/h":"Atur")+'</b></button><button data-map-action="protection"><span>🔋</span><small>Baterai</small><b>'+(state.baton?"Memungkinkan":"Atur")+'</b></button><button data-map-action="near-alert"><span>📏</span><small>Terdekat</small><b>'+Math.round(state.dekat)+' m</b></button></div>'+
  '<button class="maps-customize-protection" data-map-action="protection">Kustomisasi Perlindungan &gt;</button><button class="maps-share-action" data-map-action="share-toggle"><span><strong id="maps-share-label">'+(state.sharing?"Lokasi aktif":"Aktifkan lokasi")+'</strong><small>GPS dan riwayat perangkat ini</small></span><span id="maps-share-toggle" class="maps-switch" role="switch" aria-checked="'+state.sharing+'"><i></i></span></button></div>'+
@@ -148,7 +250,7 @@ function editor(){if(!draft||!modal)return;var opts=TYPES.map(function(t){return
 function pickPlace(){if(!draft||!map||!modal)return;picking=true;root.classList.add("is-picking-place");modal.innerHTML='<div class="maps-picker-ui"><div class="maps-picker-top"><button data-map-action="cancel-picker">‹</button><input id="maps-place-search" placeholder="Cari tempat atau alamat"><button data-map-action="search-place">⌕</button></div><div class="maps-picker-pin">⌖</div><div class="maps-picker-bottom"><div id="maps-picker-address" class="maps-picker-address">'+esc(draft.address||"Geser peta untuk menandai posisi")+'</div><button data-map-action="confirm-picker">Gunakan titik ini</button></div></div>';map.setView([draft.lat,draft.lng],17,{animate:true});queuePicker();}
 function queuePicker(){if(!picking||!map||!draft)return;if(pickerTimer)clearTimeout(pickerTimer);var c=map.getCenter();draft.lat=c.lat;draft.lng=c.lng;var l=document.getElementById("maps-picker-address");if(l)l.textContent="Memuat alamat...";pickerTimer=setTimeout(function(){reverse(draft.lat,draft.lng,true);},1100);}
 function pickerAddress(){var e=document.getElementById("maps-picker-address");if(e&&draft)e.textContent=draft.address||"Alamat belum ditemukan";}
-function searchPlace(){var e=document.getElementById("maps-place-search"),q=e?e.value.trim():"";if(!q||!map)return;fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(q)+"&accept-language=id",{headers:{Accept:"application/json"}}).then(function(r){if(!r.ok)throw Error();return r.json();}).then(function(rows){if(!rows||!rows.length){msg("Tempat tidak ditemukan");return;}draft.lat=+rows[0].lat;draft.lng=+rows[0].lon;draft.address=rows[0].display_name||"";map.setView([draft.lat,draft.lng],17,{animate:true});pickerAddress();}).catch(function(){msg("Belum bisa mencari, cek internet");});}
+function searchPlace(){var e=document.getElementById("maps-place-search"),q=e?e.value.trim():"";if(!q||!map)return;nominatimFetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(q)+"&accept-language=id").then(function(r){if(!r.ok)throw Error();return r.json();}).then(function(rows){if(!rows||!rows.length){msg("Tempat tidak ditemukan");return;}draft.lat=+rows[0].lat;draft.lng=+rows[0].lon;draft.address=rows[0].display_name||"";map.setView([draft.lat,draft.lng],17,{animate:true});pickerAddress();}).catch(function(){msg("Belum bisa mencari, cek internet");});}
 function confirmPicker(){if(!draft||!map)return;var c=map.getCenter();draft.lat=c.lat;draft.lng=c.lng;picking=false;root.classList.remove("is-picking-place");if(!draft.address)draft.address="Alamat belum disimpan";editor();}
 function closeModal(){if(modal)modal.innerHTML="";picking=false;if(root)root.classList.remove("is-picking-place");}
 function savePlace(){if(!draft)return;var n=document.getElementById("maps-place-name"),ic=document.getElementById("maps-place-icon"),r=document.getElementById("maps-place-radius"),a=document.getElementById("maps-place-arrive"),p=document.getElementById("maps-place-leave"),en=document.getElementById("maps-place-notify");draft.name=n?n.value.trim():"";draft.icon=ic?ic.value:draft.icon;draft.radius=r?+r.value:draft.radius;draft.tiba=!!(a&&a.checked);draft.pergi=!!(p&&p.checked);draft.on=!!(en&&en.checked);if(!draft.name)draft.name=type(draft.icon)[2];if(draft.index==null)state.places.push(draft);else state.places[draft.index]=draft;draft=null;save();closeModal();renderPanel();drawPlaces();msg("Tempat tersimpan");}
