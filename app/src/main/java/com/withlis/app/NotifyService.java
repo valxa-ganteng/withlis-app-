@@ -33,7 +33,6 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLEncoder;
 
 /**
  * Service latar belakang: memantau baris sync Supabase milik pasangan dan
@@ -246,7 +245,7 @@ public class NotifyService extends Service {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
         String code = sp.getString("code", "");
         boolean notifyOn = sp.getBoolean("notify", true);
-        if (code == null || code.isEmpty()) {
+        if (code == null || code.isEmpty() || !sp.getBoolean("bg", true)) {
             stopSelf();
             return false;
         }
@@ -361,15 +360,17 @@ public class NotifyService extends Service {
     private String fetchRow(String baseUrl, String anonKey, String code) {
         HttpURLConnection conn = null;
         try {
-            String url = baseUrl.replaceAll("/+$", "") + "/rest/v1/withlis_space?code=eq."
-                    + URLEncoder.encode(code, "UTF-8") + "&select=data";
-            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn = (HttpURLConnection) new URL(baseUrl + "/rest/v1/rpc/withlis_get").openConnection();
             conn.setConnectTimeout(9000);
             conn.setReadTimeout(9000);
-            conn.setRequestMethod("GET");
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
             conn.setRequestProperty("apikey", anonKey);
-            if (anonKey.startsWith("eyJ")) conn.setRequestProperty("Authorization", "Bearer " + anonKey);
+            conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
+            try (java.io.OutputStream out = conn.getOutputStream()) {
+                out.write(new JSONObject().put("p_code", code).toString().getBytes("UTF-8"));
+            }
             int code_ = conn.getResponseCode();
             if (code_ < 200 || code_ >= 300) return null;
             StringBuilder sb = new StringBuilder();

@@ -14,8 +14,8 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 810
-        versionName = "8.1"
+        versionCode = 900
+        versionName = "9.0"
     }
 
     signingConfigs {
@@ -71,7 +71,7 @@ val syncWebAssets by tasks.registering(Copy::class) {
     // call.js milik APK diganti dengan implementasi suara + video native shell.
     // Semua aset PWA lain tetap disalin dari repo web agar update tidak rusak.
     from(webSource) {
-        exclude("**/.git/**", "**/node_modules/**", "**/.codebuddy/**", "**/.DS_Store", "assets/call.js")
+        exclude("apk/**", "**/.git/**", "**/node_modules/**", "**/.codebuddy/**", "**/.DS_Store", "assets/call.js")
     }
     from(layout.projectDirectory.dir("src/main/call")) {
         into("assets")

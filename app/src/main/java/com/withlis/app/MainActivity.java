@@ -130,6 +130,26 @@ public class MainActivity extends AppCompatActivity {
                 else sendLocation(null);
             });
 
+    private final ActivityResultLauncher<String[]> petaPerm =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                askBackgroundLocation();
+                LocationService.start(this);
+            });
+
+    private void askPeta() {
+        petaPerm.launch(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION});
+    }
+
+    /* Android mewajibkan izin "Izinkan sepanjang waktu" diminta terpisah. */
+    private void askBackgroundLocation() {
+        if (Build.VERSION.SDK_INT < 29 || !LocationService.allowed(this)) return;
+        if (!getSharedPreferences(LocationService.PREFS, MODE_PRIVATE).getBoolean("on", false)) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) return;
+        Toast.makeText(this, "Pilih \"Izinkan sepanjang waktu\" supaya lokasi tetap jalan", Toast.LENGTH_LONG).show();
+        requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 77);
+    }
+
     /* Lokasi kasar untuk latar "Ikut Cuaca". Hasil: window.__withlisLocation(lat, lon). */
     @SuppressLint("MissingPermission")
     private void readLocation() {
@@ -227,6 +247,7 @@ public class MainActivity extends AppCompatActivity {
         updater = new Updater(this, web);
         callAudio = new CallAudio(this);
         web.addJavascriptInterface(new Bridge(), "WithlisNative");
+        web.getSettings().setGeolocationEnabled(true);
 
         web.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -243,6 +264,12 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onHideCustomView() {
                 runOnUiThread(MainActivity.this::hideFullscreen);
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, android.webkit.GeolocationPermissions.Callback callback) {
+                String o = origin != null && origin.startsWith("file:") ? "file://" : origin;
+                callback.invoke(origin, isTrustedOrigin(o) && LocationService.allowed(MainActivity.this), false);
             }
 
             @Override
@@ -627,6 +654,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        LocationService.start(this);
         applySystemBars();
         if (updater != null) updater.check();
     }
@@ -816,7 +844,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             SharedPreferences sp = getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE);
             String code = sp.getString("code", "");
-            if (code == null || code.isEmpty()) return;
+            if (code == null || code.isEmpty() || !sp.getBoolean("bg", true)) return;
             Intent i = new Intent(this, NotifyService.class);
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
             else startService(i);
@@ -851,6 +879,45 @@ public class MainActivity extends AppCompatActivity {
 
     /* Jembatan JS ↔ native. Method dipanggil dari web lewat window.WithlisNative.* */
     public class Bridge {
+
+        @JavascriptInterface
+        public void petaPermission() {
+            runOnUiThread(() -> {
+                if (calledFromPage()) askPeta();
+            });
+        }
+
+        @JavascriptInterface
+        public boolean petaAllowed() {
+            return LocationService.allowed(MainActivity.this);
+        }
+
+        /* on, kode pairing, id anggota, kunci AES (base64), jeda kirim (menit) */
+        @JavascriptInterface
+        public void bgLocation(boolean on, String code, String id, String key, int menit) {
+            runOnUiThread(() -> {
+                if (!calledFromPage()) return;
+                getSharedPreferences(LocationService.PREFS, MODE_PRIVATE).edit()
+                        .putBoolean("on", on).putString("code", code).putString("id", id)
+                        .putString("key", key).putInt("menit", menit).apply();
+                if (on && !LocationService.allowed(MainActivity.this)) {
+                    askPeta();
+                    return;
+                }
+                LocationService.start(MainActivity.this);
+                if (on) askBackgroundLocation();
+            });
+        }
+
+        @JavascriptInterface
+        public void bgWishlist(boolean on) {
+            runOnUiThread(() -> {
+                if (!calledFromPage()) return;
+                getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit().putBoolean("bg", on).apply();
+                if (on) startWatch();
+                else stopService(new Intent(MainActivity.this, NotifyService.class));
+            });
+        }
 
         @JavascriptInterface
         public void webReady() {

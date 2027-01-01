@@ -11,8 +11,9 @@ public class BootReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         try {
             SharedPreferences sp = context.getSharedPreferences(NotifyService.PREFS, Context.MODE_PRIVATE);
+            LocationService.start(context);
             String code = sp.getString("code", "");
-            if (code == null || code.isEmpty()) return;
+            if (code == null || code.isEmpty() || !sp.getBoolean("bg", true)) return;
             Intent svc = new Intent(context, NotifyService.class);
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 context.startForegroundService(svc);
