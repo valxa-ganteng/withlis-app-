@@ -1143,8 +1143,40 @@ public class MainActivity extends AppCompatActivity {
                 o.put("location", granted(Manifest.permission.ACCESS_FINE_LOCATION));
                 o.put("background", Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION));
                 o.put("battery", batteryExempt());
+                o.put("popup", notifMelayang());
             } catch (org.json.JSONException ignored) { }
             return o.toString();
+        }
+
+        /* Id anggota HP ini, supaya service bisa membedakan pasangan. */
+        @JavascriptInterface
+        public void identitas(final String id, final String ids) {
+            if (!calledFromPage()) return;
+            getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit()
+                    .putString("id", id).putString("ids", ids).apply();
+        }
+
+        /* Melayang + layar kunci. Saklar khusus MIUI tidak bisa dibaca Android,
+           jadi minimal pengaturannya harus sudah pernah dibuka. */
+        private boolean notifMelayang() {
+            if (Build.VERSION.SDK_INT < 26) return true;
+            NotifyService.ensureChannels(MainActivity.this);
+            android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            android.app.NotificationChannel ch = nm == null ? null : nm.getNotificationChannel(NotifyService.CH_UPDATES);
+            return ch != null && ch.getImportance() >= android.app.NotificationManager.IMPORTANCE_HIGH
+                    && ch.getLockscreenVisibility() != android.app.Notification.VISIBILITY_SECRET
+                    && getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).getBoolean("popup_dibuka", false);
+        }
+
+        private void bukaPengaturanNotif() {
+            if (Build.VERSION.SDK_INT < 26) { openAppSettings(); return; }
+            NotifyService.ensureChannels(MainActivity.this);
+            getSharedPreferences(NotifyService.PREFS, MODE_PRIVATE).edit().putBoolean("popup_dibuka", true).apply();
+            try {
+                startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, NotifyService.CH_UPDATES));
+            } catch (Exception e) { openAppSettings(); }
         }
 
         private boolean granted(String permission) {
@@ -1167,6 +1199,7 @@ public class MainActivity extends AppCompatActivity {
                         if (Build.VERSION.SDK_INT >= 29) requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 78);
                         break;
                     case "battery": requestBatteryExempt(); break;
+                    case "popup": bukaPengaturanNotif(); break;
                     default: break;
                 }
             });

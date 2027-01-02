@@ -26,7 +26,7 @@ memuat PWA Withlis (bundel lokal `assets/www`, hasil build) plus jembatan native
   `notifPermission()` / `requestNotifPermission()` untuk izin Android 13+.
   BootReceiver menyalakan lagi service setelah HP restart.
 
-Versi: **v10.2** (versionCode `1020`, versionName `10.2`), minSdk 24, targetSdk 34.
+Versi: **v10.3** (versionCode `1030`, versionName `10.3`), minSdk 24, targetSdk 34.
 
 Telepon WebView/WebRTC (v3.7) memakai profil pasangan yang sama, mendukung suara
 dua arah, video dua arah, bisu, speaker, kamera mati/balik, dan izin Android.
@@ -72,6 +72,13 @@ cara lama (`withlis_get` lalu `withlis_save`) yang masih bisa menimpa perubahan 
 
 Aksesnya sama dengan `withlis_save`: siapa pun yang punya publishable key dan kode pairing
 bisa menulis. Kode pairing harus diperlakukan sebagai rahasia.
+
+## Notifikasi pasangan (v10.3)
+
+- Judul memakai nama profil pasangan; pesan bisa dibalas langsung dari notifikasi.
+- Muncul melayang dan di layar kunci. Layar izin wajib membuka pengaturannya sekali.
+- Pasangan tiba/pergi dari tempat tersimpan dikabarkan walau app ditutup. Syaratnya kedua HP
+  menyalakan bagikan lokasi. Antara jam 00.00 dan 06.00 bisa telat sampai 5 menit.
 
 ## Struktur
 
