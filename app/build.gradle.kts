@@ -14,8 +14,8 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1030
-        versionName = "10.3"
+        versionCode = 1040
+        versionName = "10.4"
     }
 
     signingConfigs {

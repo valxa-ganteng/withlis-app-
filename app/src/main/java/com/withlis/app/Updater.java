@@ -57,6 +57,7 @@ class Updater {
     private final SharedPreferences prefs;
     private boolean busy = false;
     private boolean asking = false;
+    private boolean warned = false;
 
     Updater(Activity activity, WebView web) {
         this.activity = activity;
@@ -122,9 +123,18 @@ class Updater {
                 String apkUrl = info.optString("apkUrl", "");
                 String apkSha = info.optString("apkSha256", "").toLowerCase(Locale.ROOT);
                 boolean apkUrlOk = apkUrl.startsWith(APK_PREFIX) || apkUrl.startsWith(APK_PAGES);
+                File apk = null;
                 if (info.optInt("apk") > apkVersion() && apkUrlOk && apkSha.length() == 64) {
-                    File apk = downloadApk(apkUrl, apkSha);
-                    if (apk != null) ask("Update Withlis siap", notes, "Install", () -> install(apk));
+                    try {
+                        apk = downloadApk(apkUrl, apkSha);
+                    } catch (Exception ignored) {
+                        // dilaporkan di bawah; update tampilan tetap dicoba
+                    }
+                    if (apk == null) warnApkFailed();
+                }
+                if (apk != null) {
+                    File ready = apk;
+                    ask("Update Withlis siap", notes, "Install", () -> install(ready));
                 } else {
                     int v = info.optInt("web");
                     JSONObject webSha = info.optJSONObject("webSha256");
@@ -142,6 +152,13 @@ class Updater {
                 busy = false;
             }
         }).start();
+    }
+
+    private void warnApkFailed() {
+        if (warned) return;
+        warned = true;
+        activity.runOnUiThread(() -> Toast.makeText(activity,
+                "Update aplikasi gagal diunduh atau diverifikasi", Toast.LENGTH_LONG).show());
     }
 
     private void ask(String title, String notes, String yes, Runnable action) {
