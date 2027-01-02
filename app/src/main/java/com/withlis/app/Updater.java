@@ -286,7 +286,7 @@ class Updater {
         int n;
         while ((n = in.read(buf)) > 0) {
             out.write(buf, 0, n);
-            md.update(buf, 0, n);
+            if (md != null) md.update(buf, 0, n);
         }
     }
 

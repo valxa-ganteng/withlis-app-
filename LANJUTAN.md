@@ -83,3 +83,8 @@ Tambahan permintaan (05:43), masuk v9.4 juga:
 - `peta.js`: tema terang, ikon berwarna (gambar sendiri), kotak pastel, panel bisa digeser (kecil/setengah/penuh), tukar profil di header, halaman Peta/Perlindungan/Tempat/Kecepatan ikut tata letak referensi. Fitur tidak ditambah.
 - `assets/izin.js` + `permStatus/askPerm/openPermSettings`: di APK wajib kamera, mikrofon, notifikasi, lokasi, lokasi sepanjang waktu, bebas penghemat baterai. Tidak bisa dilewati. "Mulai otomatis" MIUI hanya tombol (tidak bisa dicek).
 - Dites di browser dengan data tiruan; HP fisik BELUM.
+
+## v9.7 (2 Jan siang) — update otomatis tidak pernah jalan
+- `Updater.copy()` memanggil `md.update` padahal `md` null saat membaca version.json, jadi NPE dan tertelan `catch`. Sekarang dicek dulu.
+- HP dengan v9.6 ke bawah harus pasang v9.7 manual sekali; setelah itu update web/APK otomatis.
+- Belum dites di HP fisik.
