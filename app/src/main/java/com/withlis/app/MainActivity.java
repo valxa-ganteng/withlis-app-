@@ -780,7 +780,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (nativeCallActive && web != null) {
-            web.evaluateJavascript("window.__withlisEndCall&&window.__withlisEndCall()", null);
+            web.evaluateJavascript("window.__withlisBack&&window.__withlisBack()", null);
             return;
         }
         if (pageFullScreen && web != null) {

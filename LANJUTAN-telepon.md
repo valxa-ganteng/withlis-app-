@@ -6,3 +6,5 @@
 - Berikutnya: notifikasi Jawab/Tolak saat app di latar belakang.
 - Belum ada: dering saat app benar-benar tertutup; info "dari peta" di bawah online (tanya user).
 - Rilis (merge main + version.json di repo withlis-) hanya setelah user bilang "setuju rilis".
+- 20:25: nada dari mp3 user (berulang), Back = perkecil jadi bar atas, online/offline di chat wishlist.
+  Belum jelas: "di telepon biasa sama WA juga, sama PC... dihapus" (tanya user).
