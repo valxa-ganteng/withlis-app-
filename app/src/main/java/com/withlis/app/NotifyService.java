@@ -13,6 +13,8 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.location.Location;
+import android.util.Base64;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -22,6 +24,7 @@ import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
+import androidx.core.app.RemoteInput;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.drawable.IconCompat;
@@ -33,6 +36,15 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TimeZone;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Service latar belakang: memantau baris sync Supabase milik pasangan dan
@@ -47,7 +59,8 @@ public class NotifyService extends Service {
 
     public static final String PREFS = "withlis_watch";
     public static final String CH_SERVICE = "withlis_service";
-    public static final String CH_UPDATES = "withlis_updates";
+    public static final String CH_UPDATES = "withlis_updates2";
+    static final String KEY_BALASAN = "balasan";
     /* Server Supabase Withlis — TIDAK diambil dari web / SharedPreferences,
        supaya halaman tidak bisa menyuruh service ini membaca URL lain. */
     public static final String SUPABASE_URL = "https://yurrdewwffpptssxjqba.supabase.co";
@@ -81,6 +94,9 @@ public class NotifyService extends Service {
             upd.setDescription("Wishlist, catatan, tabungan, dan tanggal baru dari pasangan");
             upd.enableVibration(true);
             upd.setVibrationPattern(new long[]{0, 140, 90, 140});
+            upd.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            // saluran lama tidak bisa diubah pengaturannya, jadi diganti
+            nm.deleteNotificationChannel("withlis_updates");
             nm.createNotificationChannel(upd);
         } catch (Exception ignored) {}
     }
@@ -138,6 +154,7 @@ public class NotifyService extends Service {
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(body == null ? "" : body))
                     .setAutoCancel(true)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setCategory(NotificationCompat.CATEGORY_SOCIAL)
                     .setContentIntent(pi)
                     .setColor(0xFF8E5BB5)
@@ -150,8 +167,39 @@ public class NotifyService extends Service {
                 b.setStyle(new NotificationCompat.MessagingStyle(new Person.Builder().setName("Kamu").build())
                         .addMessage(body == null ? "" : body, System.currentTimeMillis(), sender))
                         .setCategory(NotificationCompat.CATEGORY_MESSAGE);
+                if (hash != null && hash.startsWith("#/item/")) b.addAction(aksiBalas(c, id, title, body, hash));
             }
             NotificationManagerCompat.from(c).notify(id, b.build());
+        } catch (Exception ignored) {}
+    }
+
+    /* Tombol "Balas" di notifikasi pesan. */
+    private static NotificationCompat.Action aksiBalas(Context c, int id, String nama, String pesan, String hash) {
+        Intent i = new Intent(c, ReplyReceiver.class)
+                .putExtra("id", id).putExtra("nama", nama).putExtra("pesan", pesan).putExtra("hash", hash);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+        PendingIntent pi = PendingIntent.getBroadcast(c, id, i, flags);
+        return new NotificationCompat.Action.Builder(R.drawable.ic_stat_withlis, "Balas", pi)
+                .addRemoteInput(new RemoteInput.Builder(KEY_BALASAN).setLabel("Tulis balasan").build())
+                .setAllowGeneratedReplies(false)
+                .build();
+    }
+
+    /* Ganti isi notifikasi setelah dibalas, tanpa bunyi lagi. */
+    static void hasilBalas(Context c, int id, String title, String body) {
+        if (!canNotify(c)) return;
+        try {
+            NotificationManagerCompat.from(c).notify(id, new NotificationCompat.Builder(c, CH_UPDATES)
+                    .setSmallIcon(R.drawable.ic_stat_withlis)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(8000)
+                    .build());
         } catch (Exception ignored) {}
     }
 
@@ -253,6 +301,7 @@ public class NotifyService extends Service {
         String data = fetchRow(SUPABASE_URL, SUPABASE_KEY, code);
         if (data == null) return false; // gagal jaringan — coba lagi nanti
 
+        if (notifyOn) cekSampai(data);
         JSONObject snap = snapshotOf(data);
         String prevRaw = sp.getString("snap", "");
         if (prevRaw == null || prevRaw.isEmpty()) {
@@ -269,19 +318,20 @@ public class NotifyService extends Service {
         long dSaved = snap.optLong("saved") - prev.optLong("saved");
         int dDates = snap.optInt("dates") - prev.optInt("dates");
 
+        String nama = namaPasangan(data);
         if (notifyOn) {
             if (dItems > 0) {
-                post(this, 2001, "Wishlist baru",
-                        "Pasanganmu menambah " + dItems + " wishlist baru.", "#/home");
+                post(this, 2001, nama,
+                        nama + " menambahkan " + (dItems == 1 ? "wishlist" : dItems + " wishlist") + judulTerbaru(data, dItems), "#/home");
             }
             if (dNotes > 0) postChat(data);
             if (dSaved > 0) {
                 post(this, 2003, "Tabungan bertambah",
-                        "Patungan bertambah " + rupiah(dSaved) + ".", "#/patungan");
+                        nama + ": patungan bertambah " + rupiah(dSaved) + ".", "#/patungan");
             }
             if (dDates > 0) {
                 post(this, 2004, "Tanggal spesial baru",
-                        "Pasanganmu menambah " + dDates + " tanggal spesial.", "#/kita");
+                        nama + " menambahkan " + dDates + " tanggal spesial.", "#/kita");
             }
         }
         sp.edit().putString("snap", snap.toString()).apply();
@@ -290,9 +340,10 @@ public class NotifyService extends Service {
 
     /* Seperti WA: judul = nama pengirim, isi = pesan terbarunya. */
     private void postChat(String dataJson) {
-        String title = "Pesan baru", body = "Ada pesan baru dari pasanganmu", hash = "#/home";
+        String title = "Pasangan", body = "", hash = "#/home";
         try {
             JSONObject d = new JSONObject(dataJson);
+            Set<String> saya = idSaya();
             JSONArray it = d.optJSONArray("items");
             long newest = 0;
             for (int i = 0; it != null && i < it.length(); i++) {
@@ -300,9 +351,9 @@ public class NotifyService extends Service {
                 JSONArray ns = o == null ? null : o.optJSONArray("notes");
                 for (int j = 0; ns != null && j < ns.length(); j++) {
                     JSONObject n = ns.optJSONObject(j);
-                    if (n == null || n.optLong("ts") <= newest) continue;
+                    if (n == null || saya.contains(n.optString("uid")) || n.optLong("ts") <= newest) continue;
                     newest = n.optLong("ts");
-                    body = n.optString("text", body);
+                    body = n.optString("text");
                     hash = "#/item/" + o.optString("id");
                     JSONObject members = d.optJSONObject("members");
                     JSONObject m = members == null ? null : members.optJSONObject(n.optString("uid"));
@@ -310,7 +361,112 @@ public class NotifyService extends Service {
                 }
             }
         } catch (Exception ignored) {}
-        post(this, 2002, title, body, hash, true);
+        if (!body.isEmpty()) post(this, 2002, title, body, hash, true);
+    }
+
+    /* ---------- siapa pasangan ---------- */
+
+    private Set<String> idSaya() {
+        Set<String> out = new HashSet<>();
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        try {
+            JSONArray a = new JSONArray(sp.getString("ids", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.optString(i));
+        } catch (Exception ignored) {}
+        out.add(sp.getString("id", ""));
+        return out;
+    }
+
+    private String namaPasangan(String dataJson) {
+        String nama = "Pasangan", terbaru = "";
+        try {
+            JSONObject members = new JSONObject(dataJson).optJSONObject("members");
+            Set<String> saya = idSaya();
+            // tanpa id HP ini, pasangan tidak bisa dibedakan
+            if (members == null || saya.size() < 2 && saya.contains("")) return nama;
+            for (java.util.Iterator<String> k = members.keys(); k.hasNext(); ) {
+                String id = k.next();
+                JSONObject m = members.optJSONObject(id);
+                if (m == null || saya.contains(id) || m.optString("at").compareTo(terbaru) < 0) continue;
+                terbaru = m.optString("at");
+                String n = m.optString("name");
+                if (!n.isEmpty() && !n.equals("Kamu")) nama = n;
+            }
+        } catch (Exception ignored) {}
+        return nama;
+    }
+
+    /* ": Judul" kalau hanya satu wishlist baru (yang terbaru ada di urutan pertama). */
+    private static String judulTerbaru(String dataJson, int jumlah) {
+        if (jumlah != 1) return "";
+        try {
+            String t = new JSONObject(dataJson).getJSONArray("items").getJSONObject(0).optString("title");
+            return t.isEmpty() ? "" : ": " + t;
+        } catch (Exception e) { return ""; }
+    }
+
+    /* ---------- pasangan tiba / pergi dari tempat tersimpan ---------- */
+
+    private static JSONObject buka(byte[] key, String enc) {
+        try {
+            String[] p = enc.split("\\.");
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
+                    new GCMParameterSpec(128, Base64.decode(p[0], Base64.DEFAULT)));
+            return new JSONObject(new String(c.doFinal(Base64.decode(p[1], Base64.DEFAULT)), "UTF-8"));
+        } catch (Exception e) { return null; }
+    }
+
+    /* Kunci peta hanya ada kalau HP ini juga menyalakan bagikan lokasi. */
+    private void cekSampai(String dataJson) {
+        try {
+            SharedPreferences lok = getSharedPreferences(LocationService.PREFS, MODE_PRIVATE);
+            String k = lok.getString("key", "");
+            if (k.isEmpty()) return;
+            byte[] key = Base64.decode(k, Base64.DEFAULT);
+            Set<String> saya = idSaya();
+            saya.add(lok.getString("id", ""));
+
+            JSONObject d = new JSONObject(dataJson);
+            JSONObject locs = d.optJSONObject("locs");
+            JSONArray places = d.optJSONArray("places");
+            if (locs == null || places == null) return;
+
+            String at = "", enc = "";
+            for (java.util.Iterator<String> it = locs.keys(); it.hasNext(); ) {
+                String id = it.next();
+                JSONObject row = locs.optJSONObject(id);
+                if (row == null || saya.contains(id) || row.optString("at").compareTo(at) <= 0) continue;
+                at = row.optString("at");
+                enc = row.optString("enc");
+            }
+            if (enc.isEmpty()) return;
+            SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+            if (System.currentTimeMillis() - iso.parse(at).getTime() > 15 * 60000L) return; // lokasi basi
+            JSONObject dia = buka(key, enc);
+            if (dia == null) return;
+
+            SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+            JSONObject dulu = new JSONObject(sp.getString("di", "{}"));
+            String nama = namaPasangan(dataJson);
+            for (int i = 0; i < places.length(); i++) {
+                JSONObject row = places.optJSONObject(i);
+                JSONObject p = row == null ? null : buka(key, row.optString("enc"));
+                if (p == null) continue;
+                String id = row.optString("id");
+                float[] jarak = new float[1];
+                Location.distanceBetween(dia.getDouble("lat"), dia.getDouble("lng"), p.getDouble("lat"), p.getDouble("lng"), jarak);
+                boolean ada = jarak[0] <= p.optDouble("r", 100);
+                if (dulu.has(id) && dulu.optBoolean(id) != ada && p.optInt("bunyi", 1) != 0
+                        && p.optInt(ada ? "tiba" : "pergi", 1) != 0) {
+                    post(this, 4000 + (id.hashCode() & 0x3ff), nama,
+                            nama + (ada ? " sudah sampai " : " pergi dari ") + p.optString("name", "tempat"), "#/peta");
+                }
+                dulu.put(id, ada);
+            }
+            sp.edit().putString("di", dulu.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     private JSONObject snapshotOf(String dataJson) {
