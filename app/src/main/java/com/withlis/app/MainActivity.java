@@ -591,7 +591,7 @@ public class MainActivity extends AppCompatActivity {
         if (origin == null) return false;
         // WebView mengirim origin "file://" untuk halaman yang dimuat dari file;
         // pastikan halaman aktifnya memang milik Withlis, bukan file acak.
-        if (origin.equals("file://")) return calledFromPage();
+        if (origin.equals("file://") || origin.equals("file:///")) return calledFromPage();
         if (origin.startsWith(ASSET_BASE) || origin.startsWith(updatedRoot())) return true;
         return origin.equals("https://valxa-ganteng.github.io");
     }
