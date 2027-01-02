@@ -14,8 +14,8 @@ android {
         applicationId = "com.withlis.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 980
-        versionName = "9.8"
+        versionCode = 990
+        versionName = "9.9"
     }
 
     signingConfigs {
@@ -84,6 +84,16 @@ android.sourceSets.getByName("main") {
     // call.js juga dipakai sebagai fallback saat bundel ../web tidak tersedia.
     assets.srcDirs("src/main/assets", "src/main/call")
 }
+
+/* Kunci peta dari env KUNCI_PETA (GitHub Secrets), tidak disimpan di repo. */
+val tulisKunciPeta by tasks.registering {
+    val tujuan = layout.projectDirectory.file("src/main/assets/kunci-peta.txt").asFile
+    val kunci = providers.environmentVariable("KUNCI_PETA").orElse("")
+    inputs.property("kunci", kunci)
+    outputs.file(tujuan)
+    doLast { tujuan.writeText(kunci.get().trim()) }
+}
+tasks.named("preBuild").configure { dependsOn(tulisKunciPeta) }
 
 // bundel web selalu ikut ter-build
 tasks.named("preBuild").configure { dependsOn(syncWebAssets) }

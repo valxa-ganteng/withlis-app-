@@ -38,6 +38,7 @@ jobs:
           WITHLIS_STORE_PASS: ${{ secrets.WITHLIS_STORE_PASS }}
           WITHLIS_KEY_PASS: ${{ secrets.WITHLIS_KEY_PASS }}
           WITHLIS_KEY_ALIAS: withlis
+          KUNCI_PETA: ${{ secrets.KUNCI_PETA }}
         run: bash ./gradlew assembleRelease --no-daemon
       - name: Rilis
         if: github.ref == 'refs/heads/main'

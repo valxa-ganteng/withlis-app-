@@ -16,6 +16,7 @@ captures/
 
 # bundel web hasil sync (dibuat otomatis oleh task syncWebAssets)
 app/src/main/assets/www/
+app/src/main/assets/kunci-peta.txt
 
 # kredensial signing — JANGAN pernah di-commit
 *.jks

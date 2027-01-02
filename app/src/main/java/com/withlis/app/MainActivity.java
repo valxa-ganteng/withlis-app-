@@ -894,6 +894,19 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        /* Kunci MapTiler dari secret build (kosong kalau tidak diset). */
+        @JavascriptInterface
+        public String mapKey() {
+            if (!calledFromPage()) return "";
+            try (java.io.InputStream in = getAssets().open("kunci-peta.txt")) {
+                byte[] b = new byte[200];
+                int n = in.read(b);
+                return n > 0 ? new String(b, 0, n, "UTF-8").trim() : "";
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public String deviceStatus() {
             org.json.JSONObject o = new org.json.JSONObject();
