@@ -26,7 +26,7 @@ memuat PWA Withlis (bundel lokal `assets/www`, hasil build) plus jembatan native
   `notifPermission()` / `requestNotifPermission()` untuk izin Android 13+.
   BootReceiver menyalakan lagi service setelah HP restart.
 
-Versi: **v3.7.2** (versionCode `372`, versionName `3.7.2`), minSdk 24, targetSdk 34.
+Versi: **v10.2** (versionCode `1020`, versionName `10.2`), minSdk 24, targetSdk 34.
 
 Telepon WebView/WebRTC (v3.7) memakai profil pasangan yang sama, mendukung suara
 dua arah, video dua arah, bisu, speaker, kamera mati/balik, dan izin Android.
@@ -59,8 +59,19 @@ cache offline ditangani oleh WebView, bukan service worker.
 
 Debug build: `./gradlew assembleDebug`.
 
-Keystore release ada di `withlis-release.jks` (alias `withlis`, password default
-`withlis2026`; override lewat env `WITHLIS_STORE_PASS` / `WITHLIS_KEY_PASS`).
+Keystore release (v2) tidak disimpan di repo. GitHub Actions mengambilnya dari secret
+`WITHLIS_KEYSTORE_B64`, `WITHLIS_STORE_PASS`, dan `WITHLIS_KEY_PASS`. Jangan ganti keystore,
+karena APK dengan tanda tangan beda tidak bisa menimpa yang sudah terpasang.
+
+## Lokasi latar belakang
+
+`LocationService` mengirim lokasi terenkripsi lewat RPC `withlis_loc`, yang hanya mengubah
+`locs[id]` sehingga data pasangan tidak tertimpa. Fungsi itu harus dipasang sekali:
+jalankan `supabase/lokasi_atomik.sql` di Supabase → SQL Editor. Sebelum dipasang, app memakai
+cara lama (`withlis_get` lalu `withlis_save`) yang masih bisa menimpa perubahan pasangan.
+
+Aksesnya sama dengan `withlis_save`: siapa pun yang punya publishable key dan kode pairing
+bisa menulis. Kode pairing harus diperlakukan sebagai rahasia.
 
 ## Struktur
 
@@ -76,15 +87,11 @@ app/
       mipmap-*/ic_launcher*.png          # ikon semua densitas
       mipmap-anydpi-v26/ic_launcher*.xml # adaptive icon
       values/strings.xml, colors.xml, themes.xml
-withlis-release.jks                      # signing key (jangan dipublikasikan sembarangan)
+supabase/lokasi_atomik.sql               # fungsi simpan lokasi
 ```
 
 ## Rilis
 
-APK di-upload ke GitHub Releases repo ini dan repo web
-(`valxa-ganteng/withlis-`). Tag rilis berikutnya: `v3.7.2`.
-
-## Ubah URL web
-
-`MainActivity.WEB_URL` — ganti ke `file:///android_asset/www/index.html` kalau ingin
-membundel PWA di dalam APK (salin isi repo web ke `app/src/main/assets/www/`).
+1. Push web (`valxa-ganteng/withlis-`) `main` dulu, karena APK membundel web itu.
+2. Naikkan `versionCode`/`versionName`, lalu push ke `main`. GitHub Actions membuat Release `vX.Y`.
+3. Isi `apk`, `apkUrl`, `apkSha256` di `version.json` repo web.

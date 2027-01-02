@@ -144,7 +144,9 @@ public class LocationService extends Service implements LocationListener {
 
         // ubah lokasi sendiri saja, supaya perubahan pasangan tidak tertimpa
         try {
-            rpc("withlis_loc", new JSONObject().put("p_code", code).put("p_id", id).put("p_loc", loc));
+            String hasil = rpc("withlis_loc", new JSONObject().put("p_code", code).put("p_id", id).put("p_loc", loc));
+            // false = ditolak server: anggap gagal, supaya dicoba lagi di pembaruan berikutnya
+            if (!"true".equals(hasil.trim())) throw new java.io.IOException("withlis_loc ditolak");
             return;
         } catch (java.io.FileNotFoundException belumAda) {
             // supabase/lokasi_atomik.sql belum dijalankan: pakai cara lama
