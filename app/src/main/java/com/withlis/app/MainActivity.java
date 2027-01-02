@@ -227,9 +227,9 @@ public class MainActivity extends AppCompatActivity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
-        // cukup file:///android_asset/www/ (intrinsik diizinkan WebView bila
-        // allowFileAccess=false); file:///sdcard dsb tidak boleh dibaca halaman.
-        s.setAllowFileAccess(false);
+        // Hasil update web disimpan di getFilesDir() dan dimuat lewat file://, jadi akses file
+        // harus aktif. Navigasi tetap dibatasi ke halaman Withlis (isTrustedUrl).
+        s.setAllowFileAccess(true);
         s.setAllowContentAccess(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
