@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -30,12 +32,19 @@
         android:hardwareAccelerated="true">
 
         <activity
-            android:name=".MainActivity"
-            android:exported="true"
+            android:name=".CallActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:windowSoftInputMode="adjustResize"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.Withlis">
+            android:theme="@style/Theme.Withlis" />
+
+        <!-- Nama .MainActivity dipertahankan supaya ikon di HP dan intent lama tetap jalan -->
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".CallActivity"
+            android:exported="true">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -71,7 +80,7 @@
                 <data android:scheme="https" android:host="www.tiktok.com" android:pathPrefix="/@" />
                 <data android:scheme="https" android:host="www.instagram.com" android:pathPrefix="/reel/" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <!-- Pemantau wishlist pasangan di latar belakang → notifikasi HP -->
         <service
@@ -83,6 +92,11 @@
             android:name=".LocationService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera" />
 
         <receiver
             android:name=".ReplyReceiver"
