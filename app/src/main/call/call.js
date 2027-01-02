@@ -664,6 +664,7 @@
   window.__withlisSetCallInsets = setCallInsets;
   /* Back native dapat memanggil ini untuk menutup panggilan terlebih dahulu. */
   window.__withlisEndCall = function () { if (call) { hangup(); return true; } return false; };
+  window.__withlisAnswer = function () { accept(); };
   window.__withlisCallState = function () { return call ? { state: call.state, video: call.video, cam: punyaKamera(call), muted: call.muted, speaker: call.speaker, cameraOn: call.cameraOn } : null; };
 
   document.addEventListener("visibilitychange", function () { if (!document.hidden) connect(); hadir(!document.hidden); hias(); });
