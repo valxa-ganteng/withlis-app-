@@ -29,6 +29,7 @@ public class CallActivity extends MainActivity {
     private boolean terlihat = false;
     private boolean serviceNyala = false;
     private boolean videoAktif = false;
+    private boolean kameraService = false;
 
     private final Runnable cek = new Runnable() {
         @Override public void run() {
@@ -68,24 +69,28 @@ public class CallActivity extends MainActivity {
     private void terapkan(String json) {
         boolean aktif = false;
         boolean video = false;
+        boolean kamera = false;
         try {
             if (json != null && !"null".equals(json)) {
                 JSONObject o = new JSONObject(json);
                 aktif = !"incoming".equals(o.optString("state"));
                 video = aktif && o.optBoolean("video");
+                kamera = aktif && o.optBoolean("cam") && diizinkan(Manifest.permission.CAMERA);
             }
         } catch (Exception ignored) {}
 
-        if (aktif && !serviceNyala && terlihat && diizinkan(Manifest.permission.RECORD_AUDIO)
-                && (!video || diizinkan(Manifest.permission.CAMERA))) {
+        if (aktif && (!serviceNyala || (kamera && !kameraService)) && terlihat
+                && diizinkan(Manifest.permission.RECORD_AUDIO)) {
             try {
                 ContextCompat.startForegroundService(this,
-                        new Intent(this, CallService.class).putExtra("video", video));
+                        new Intent(this, CallService.class).putExtra("video", kamera));
                 serviceNyala = true;
+                kameraService = kamera;
             } catch (Exception ignored) {}
         } else if (!aktif && serviceNyala) {
             stopService(new Intent(this, CallService.class));
             serviceNyala = false;
+            kameraService = false;
         }
 
         if (video != videoAktif) {
@@ -103,7 +108,11 @@ public class CallActivity extends MainActivity {
     private PictureInPictureParams paramsPip() {
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder()
                 .setAspectRatio(new Rational(9, 16));
-        if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(videoAktif);
+        if (Build.VERSION.SDK_INT >= 31) {
+            b.setAutoEnterEnabled(videoAktif);
+            // isi jendela bukan pemutar video murni: tanpa ini geser/ubah ukuran patah-patah
+            b.setSeamlessResizeEnabled(false);
+        }
         return b.build();
     }
 
@@ -120,7 +129,7 @@ public class CallActivity extends MainActivity {
     public void onPictureInPictureModeChanged(boolean pip, Configuration config) {
         super.onPictureInPictureModeChanged(pip, config);
         if (webTelepon == null) return;
-        String js = "(function(p){var n=document.getElementById('wl-call-name');"
+        String js = "(function(p){window.__withlisPip&&window.__withlisPip(p);var n=document.getElementById('wl-call-name');"
                 + "if(n)n.parentNode.id='wl-call-head';"
                 + "var s=document.getElementById('wl-pip');"
                 + "if(!s){s=document.createElement('style');s.id='wl-pip';document.head.appendChild(s);}"

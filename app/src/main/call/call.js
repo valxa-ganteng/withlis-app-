@@ -60,8 +60,8 @@
     var active = cls === "on";
     var bg = cls === "red" ? "#f15c6d" : cls === "green" ? "#00a884" : active ? "#fff" : "#ffffff26";
     var fg = active ? "#111" : "#fff";
-    return '<button type="button" data-call-action="' + action + '" aria-label="' + label + '" style="border:0;background:none;color:' + fg + ';font:12px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;gap:6px;width:68px">' +
-      '<b style="width:58px;height:58px;border-radius:50%;background:' + bg + ';color:' + fg + ';display:grid;place-items:center">' + icon(ic) + '</b><span>' + label + '</span></button>';
+    return '<button type="button" data-call-action="' + action + '" aria-label="' + label + '" style="border:0;background:none;color:' + fg + ';font:12px system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;width:56px;padding:0">' +
+      '<b style="width:54px;height:54px;border-radius:50%;background:' + bg + ';color:' + fg + ';display:grid;place-items:center">' + icon(ic) + '</b>' + (action === "accept" || action === "reject" ? "<span style=\"margin-top:6px\">" + label + "</span>" : "") + '</button>';
   }
 
   /* ---------- sinyal Phoenix / Supabase Realtime ---------- */
@@ -88,6 +88,7 @@
       if (m.topic !== topic) return;
       if (m.event === "phx_reply" && m.payload && m.payload.status === "ok") {
         joined = true;
+        hadir(true);
         if (call && call.state === "calling" && call.offer) ringOffer();
       }
       if (m.event === "broadcast" && m.payload && m.payload.event === "call") receive(m.payload.payload || {});
@@ -132,6 +133,7 @@
       applyTrackStates(c);
       c.pc = new RTCPeerConnection(ICE);
       stream.getTracks().forEach(function (track) { c.pc.addTrack(track, stream); });
+      if (!c.video && !c.incoming) c.pc.addTransceiver("video", { direction: "sendrecv" });
       c.pc.onicecandidate = function (e) {
         if (!e.candidate || call !== c) return;
         var candidate = e.candidate.toJSON ? e.candidate.toJSON() : e.candidate;
@@ -140,12 +142,9 @@
       };
       c.pc.ontrack = function (e) {
         if (call !== c) return;
-        if (e.streams && e.streams[0]) c.remoteStream = e.streams[0];
-        else {
-          if (!c.remoteStream) c.remoteStream = new MediaStream();
-          c.remoteStream.addTrack(e.track);
-        }
-        updateMedia();
+        if (!c.remoteStream) c.remoteStream = new MediaStream();
+        c.remoteStream.addTrack(e.track);
+        draw();
       };
       c.pc.onconnectionstatechange = function () {
         if (call !== c) return;
@@ -153,6 +152,7 @@
           c.state = "on"; c.since = Date.now();
           clearInterval(resend); clearTimeout(limit); soundStop();
           clearInterval(clock); clock = setInterval(tick, 1000);
+          hd(c); kabarKamera(c);
           draw();
         }
         if (c.pc.connectionState === "failed") hangup("Sambungan gagal. Coba pakai WiFi.");
@@ -175,25 +175,59 @@
       if (playing && playing.catch) playing.catch(function () {});
     } catch (e) {}
   }
+  function pasang(el, stream, mirror) {
+    if (!el) return;
+    if (el.srcObject !== stream) el.srcObject = stream;
+    el.muted = true;
+    el.style.transform = mirror ? "scaleX(-1)" : "none";
+    if (stream) playMedia(el);
+  }
+  function punyaKamera(c) { return !!(c.cameraOn && c.stream && c.stream.getVideoTracks().length); }
+  function tukar(c) { return !!(c.swap && !pip && c.state === "on" && c.remoteCam && punyaKamera(c)); }
+  function hd(c) {
+    try {
+      c.pc.getSenders().forEach(function (x) {
+        if (!x.track || x.track.kind !== "video") return;
+        var q = x.getParameters();
+        if (!q.encodings || !q.encodings.length) return;
+        q.encodings[0].maxBitrate = 2500000;
+        x.setParameters(q).catch(function () {});
+      });
+    } catch (e) {}
+  }
+  function kabarKamera(c) { send({ t: "cam", id: c.id, on: punyaKamera(c), to: c.peer || null }); }
+  function nyalakanKamera(c) {
+    if (c.membuka) return;
+    c.membuka = true;
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: c.facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }).then(function (st) {
+      c.membuka = false;
+      if (call !== c || !c.stream) { stopStream(st); return; }
+      var track = st.getVideoTracks()[0], sender = null;
+      c.pc.getTransceivers().forEach(function (t) { if (t.receiver.track.kind === "video") sender = t.sender; });
+      if (!sender) { stopStream(st); return; }
+      return sender.replaceTrack(track).then(function () {
+        if (call !== c) { track.stop(); return; }
+        c.stream.addTrack(track); c.streamFacing = c.facing; c.video = true; c.cameraOn = true;
+        hd(c); kabarKamera(c); draw();
+      });
+    }).catch(function () { c.membuka = false; toast("Kamera tidak bisa dinyalakan"); });
+  }
+
   function updateMedia() {
     if (!call) return;
     var c = call;
-    if (localVideo) {
-      localVideo.srcObject = c.video && c.stream ? c.stream : null;
-      localVideo.style.transform = (c.facing === "user" ? "scaleX(-1)" : "none");
-      if (localVideo.srcObject) playMedia(localVideo);
-    }
-    if (remoteVideo) {
-      remoteVideo.srcObject = c.video && c.remoteStream ? c.remoteStream : null;
-      if (remoteVideo.srcObject) playMedia(remoteVideo);
-    }
+    var mine = c.video && c.stream && c.stream.getVideoTracks().length ? c.stream : null;
+    var theirs = c.video && c.remoteStream ? c.remoteStream : null;
+    var swap = tukar(c);
+    pasang(localVideo, swap ? theirs : mine, !swap && c.facing === "user");
+    pasang(remoteVideo, swap ? mine : theirs, swap && c.facing === "user");
     if (remoteAudio) {
       remoteAudio.srcObject = c.remoteStream || null;
       if (c.remoteStream) playMedia(remoteAudio);
     }
   }
   function hasRemoteVideo(c) {
-    try { return !!(c.video && c.remoteStream && c.remoteStream.getVideoTracks && c.remoteStream.getVideoTracks().length); } catch (e) { return false; }
+    try { return !!(c.video && c.remoteCam && c.remoteStream && c.remoteStream.getVideoTracks().length); } catch (e) { return false; }
   }
 
   /* ---------- panggilan keluar / masuk ---------- */
@@ -202,7 +236,7 @@
     if (!code() || !window.Sync || !Sync.config()) { toast("Sinkron dan kode pairing harus aktif"); return; }
     connect();
     var c = call = {
-      id: Math.random().toString(36).slice(2), state: "calling", video: !!video,
+      id: Math.random().toString(36).slice(2), state: "calling", video: !!video, remoteCam: !!video, ringing: false,
       peer: null, pc: null, stream: null, remoteStream: null, offer: null, answer: null,
       ice: [], out: [], muted: false, speaker: false, cameraOn: !!video, facing: "user", since: 0
     };
@@ -234,6 +268,9 @@
       return c.pc.setRemoteDescription({ type: "offer", sdp: c.offer });
     }).then(function () {
       flush(c);
+      if (c.pc.getTransceivers) c.pc.getTransceivers().forEach(function (t) {
+        if (t.receiver && t.receiver.track && t.receiver.track.kind === "video") t.direction = "sendrecv";
+      });
       return c.pc.createAnswer();
     }).then(function (answer) {
       return c.pc.setLocalDescription(answer).then(function () {
@@ -249,25 +286,31 @@
   }
   function receive(m) {
     if (!m || m.from === myId() || (m.to && m.to !== myId())) return;
+    if (m.t === "hadir") { terimaHadir(m); return; }
     if (m.t === "offer") {
       if (done[m.id]) { send({ t: "end", id: m.id, to: m.from }); return; }
       if (call && call.id === m.id) {
-        if (call.state === "incoming") watchRing();
+        if (call.state === "incoming") { watchRing(); send({ t: "ringing", id: m.id, to: m.from }); }
         if (call.answer) send({ t: "answer", id: m.id, sdp: call.answer, to: m.from });
         return;
       }
       if (call) { send({ t: "busy", id: m.id, to: m.from }); return; }
       call = {
-        id: m.id, state: "incoming", peer: m.from, offer: m.sdp, video: !!m.video,
+        id: m.id, state: "incoming", incoming: true, remoteCam: !!m.video, peer: m.from, offer: m.sdp, video: !!m.video,
         pc: null, stream: null, remoteStream: null, answer: null, ice: [], out: [],
         muted: false, speaker: false, cameraOn: !!m.video, facing: "user", since: 0
       };
       sound("incoming"); draw(); watchRing();
+      send({ t: "ringing", id: m.id, to: m.from });
       return;
     }
     if (!call || call.id !== m.id) return;
     var c = call;
-    if (m.t === "ice") {
+    if (m.t === "ringing") {
+      if (c.state === "calling" && !c.ringing) { c.ringing = true; sound("ringing"); draw(); }
+    } else if (m.t === "cam") {
+      c.remoteCam = !!m.on; if (m.on) c.video = true; draw();
+    } else if (m.t === "ice") {
       if (!m.c) return;
       if (c.pc && c.pc.remoteDescription) {
         try { Promise.resolve(c.pc.addIceCandidate(m.c)).catch(function () {}); } catch (e) {}
@@ -340,7 +383,7 @@
       ctx = null;
     }
   }
-  function mainkan(masuk) {
+  function mainkan(kind) {
     stopSuara();
     try {
       ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -348,26 +391,24 @@
         var resumed = ctx.resume();
         if (resumed && resumed.catch) resumed.catch(function () {});
       }
-      var run = masuk ? function () {
-        [0, 1.1].forEach(function (j) {
-          [880, 1109, 1319, 1109, 1760].forEach(function (f, i) {
-            nada(f, j + i * .13, .35, .3);
-            nada(f * 2, j + i * .13, .12, .06);
-          });
+      var run = kind === "incoming" ? function () {
+        /* melodi lembut mirip marimba, buatan sendiri */
+        [[587,0],[880,.16],[740,.32],[988,.48],[880,.72],[1175,.96],[740,1.28],[880,1.44]].forEach(function (x) {
+          nada(x[0], x[1], .55, .22);
+          nada(x[0] * 4, x[1], .09, .03);
         });
-        if (navigator.vibrate) navigator.vibrate([700, 400, 700]);
+        if (navigator.vibrate) navigator.vibrate([500, 300, 500]);
+      } : kind === "ringing" ? function () {
+        nada(425, 0, 1, .09);
       } : function () {
-        [0, .5].forEach(function (j) {
-          nada(440, j, .38, .12);
-          nada(480, j, .38, .12);
-        });
+        nada(425, 0, .18, .05);
       };
       run();
-      loop = setInterval(run, masuk ? 3000 : 3200);
+      loop = setInterval(run, kind === "incoming" ? 2800 : kind === "ringing" ? 4000 : 1500);
     } catch (e) { ctx = null; }
   }
   function sound(kind) {
-    mainkan(kind === "incoming");
+    mainkan(kind);
   }
   function soundStop() {
     stopSuara();
@@ -381,7 +422,7 @@
   }
   function statusText() {
     if (!call) return "";
-    if (call.state === "calling") return "Menelepon…";
+    if (call.state === "calling") return call.ringing ? "Berdering…" : "Memanggil…";
     if (call.state === "incoming") return "Panggilan " + (call.video ? "video" : "suara") + " masuk…";
     if (call.state === "connecting") return "Menyambungkan…";
     return duration();
@@ -404,24 +445,24 @@
     statusEl.textContent = statusText();
     if (photo) { photoEl.src = photo; photoEl.style.display = "block"; initialEl.style.display = "none"; }
     else { photoEl.removeAttribute("src"); photoEl.style.display = "none"; initialEl.style.display = "block"; initialEl.textContent = name.charAt(0).toUpperCase() || "P"; }
-    var showRemote = hasRemoteVideo(call) && call.state === "on";
-    remoteVideo.style.display = showRemote ? "block" : "none";
-    avatarEl.style.display = showRemote ? "none" : "grid";
-    localVideo.style.display = call.video && call.stream && call.cameraOn && call.state !== "incoming" ? "block" : "none";
+    var swap = tukar(call);
+    var big = swap || (hasRemoteVideo(call) && call.state === "on");
+    var small = swap || (punyaKamera(call) && call.state !== "incoming");
+    remoteVideo.style.display = big ? "block" : "none";
+    avatarEl.style.display = big ? "none" : "grid";
+    localVideo.style.display = small ? "block" : "none";
     var buttons = "";
     if (call.state === "incoming") {
       buttons = btn("reject", "end", "Tolak", "red") + btn("accept", "phone", "Angkat", "green");
     } else {
       // Kontrol tetap tersedia sejak Menelepon.../Menyambungkan..., bukan hanya saat on.
-      buttons = btn("mute", call.muted ? "micOff" : "mic", call.muted ? "Buka bisu" : "Bisukan", call.muted ? "on" : "") +
-        btn("speaker", "speaker", "Speaker", call.speaker ? "on" : "");
-      if (call.video) {
-        buttons += btn("camera", "video", "Kamera", call.cameraOn ? "" : "on") +
-          btn("flip", "flip", "Balik", "");
-      }
-      buttons += btn("end", "end", call.state === "on" ? "Akhiri" : "Tutup", "red");
+      buttons = (call.video ? btn("flip", "flip", "Balik kamera", "") : "") +
+        btn("camera", "video", "Kamera", punyaKamera(call) ? "on" : "") +
+        btn("speaker", "speaker", "Speaker", call.speaker ? "on" : "") +
+        btn("mute", call.muted ? "micOff" : "mic", call.muted ? "Buka bisu" : "Bisukan", call.muted ? "on" : "") +
+        btn("end", "end", call.state === "on" ? "Akhiri" : "Tutup", "red");
     }
-    controlsEl.innerHTML = '<div style="display:flex;flex-wrap:wrap;justify-content:center;gap:14px;width:100%;max-width:380px;padding:16px;border-radius:28px;background:#1f2c34">' + buttons + '</div>';
+    controlsEl.innerHTML = '<div style="display:flex;justify-content:space-evenly;align-items:flex-start;width:100%;max-width:420px;padding:16px 8px;border-radius:32px;background:#1f2c34">' + buttons + '</div>';
     updateMedia();
   }
   function tick() { if (call && call.state === "on" && statusEl) statusEl.textContent = duration(); }
@@ -435,14 +476,12 @@
     root.innerHTML =
       '<video id="wl-remote-video" autoplay playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;display:none"></video>' +
       '<div style="position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,rgba(0,0,0,.28),transparent 35%,transparent 65%,rgba(0,0,0,.45))"></div>' +
-      '<div style="position:absolute;top:0;left:0;right:0;height:var(--wl-inset-top, env(safe-area-inset-top, 0px));background:#0b141a;z-index:4;pointer-events:none"></div>' +
-      '<div style="position:absolute;bottom:0;left:0;right:0;height:var(--wl-inset-bottom, env(safe-area-inset-bottom, 0px));background:#0b141a;z-index:4;pointer-events:none"></div>' +
       '<div style="position:absolute;top:calc(var(--wl-inset-top, env(safe-area-inset-top, 0px)) + 28px);left:20px;right:20px;text-align:center;text-shadow:0 1px 6px #000;z-index:5">' +
         '<small style="opacity:.75;display:block">Withlis</small><div id="wl-call-name" style="font-size:24px;font-weight:500;margin:6px 0"></div><div id="wl-call-status" aria-live="polite" style="opacity:.75;display:block"></div></div>' +
       '<div id="wl-call-avatar" style="position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:140px;height:140px;border-radius:50%;background:#2a3942;display:grid;place-items:center;font-size:56px;overflow:hidden;box-shadow:0 0 0 10px rgba(255,255,255,.04)">' +
         '<img id="wl-call-photo" alt="" style="width:100%;height:100%;object-fit:cover;display:none"><span id="wl-call-initial"></span></div>' +
-      '<video id="wl-call-local" autoplay playsinline muted style="position:absolute;right:16px;top:calc(var(--wl-inset-top, env(safe-area-inset-top, 0px)) + 92px);width:112px;height:158px;object-fit:cover;border-radius:18px;border:2px solid rgba(255,255,255,.65);background:#2a3942;display:none;z-index:5"></video>' +
-      '<div id="wl-call-controls" style="position:absolute;left:16px;right:16px;bottom:calc(var(--wl-inset-bottom, env(safe-area-inset-bottom, 0px)) + 24px);display:flex;justify-content:center;z-index:5"></div>';
+      '<video id="wl-call-local" autoplay playsinline muted style="position:absolute;right:14px;bottom:calc(var(--wl-inset-bottom, env(safe-area-inset-bottom, 0px)) + 118px);width:112px;height:168px;object-fit:cover;border-radius:18px;border:2px solid rgba(255,255,255,.65);background:#2a3942;display:none;z-index:5"></video>' +
+      '<div id="wl-call-controls" style="position:absolute;left:10px;right:10px;bottom:calc(var(--wl-inset-bottom, env(safe-area-inset-bottom, 0px)) + 12px);display:flex;justify-content:center;z-index:5"></div>';
     document.body.appendChild(root);
     localVideo = document.getElementById("wl-call-local");
     remoteVideo = document.getElementById("wl-remote-video");
@@ -463,6 +502,70 @@
     ensureEntryButtons();
   }
 
+  /* ---------- online, terakhir dilihat, dan centang chat ---------- */
+  var pip = false, RK = "withlis.hadir";
+  var info = { at: 0, vis: false, got: {}, read: {} };
+  try { info = JSON.parse(localStorage.getItem(RK)) || info; info.vis = false; } catch (e) {}
+  window.__withlisPip = function (p) { pip = !!p; if (call) draw(); };
+  function catatanPasangan() {
+    var ids = [];
+    try {
+      Store.get().items.forEach(function (it) { (it.notes || []).forEach(function (n) { if (n.uid && n.uid !== myId()) ids.push(n); }); });
+    } catch (e) {}
+    return ids.sort(function (a, b) { return a.ts - b.ts; }).slice(-300).map(function (n) { return n.id; });
+  }
+  function itemTerbuka() {
+    var m = /^#\/item\/([^/?]+)/.exec(location.hash);
+    try { return m ? Store.getItem(decodeURIComponent(m[1])) : null; } catch (e) { return null; }
+  }
+  var dibaca = [];
+  function hadir(ask) {
+    var it = itemTerbuka();
+    if (it && !document.hidden && !call) (it.notes || []).forEach(function (n) { if (n.uid !== myId() && dibaca.indexOf(n.id) < 0) dibaca.push(n.id); });
+    dibaca = dibaca.slice(-300);
+    send({ t: "hadir", vis: !document.hidden, ask: !!ask, got: catatanPasangan(), read: dibaca });
+  }
+  function terimaHadir(m) {
+    info.at = Date.now(); info.vis = !!m.vis;
+    (m.got || []).forEach(function (id) { info.got[id] = 1; });
+    (m.read || []).forEach(function (id) { info.got[id] = 1; info.read[id] = 1; });
+    try { localStorage.setItem(RK, JSON.stringify(info)); } catch (e) {}
+    if (m.ask) hadir(false);
+    hias();
+  }
+  function hias() {
+    var list = document.getElementById("notes-list"), it = itemTerbuka();
+    if (!list) return;
+    var head = list.parentNode.querySelector("h2");
+    if (head) {
+      var el = document.getElementById("wl-online");
+      if (!el) { el = document.createElement("div"); el.id = "wl-online"; el.style.cssText = "font:12px system-ui,sans-serif;opacity:.7"; head.appendChild(el); }
+      var t = info.vis && Date.now() - info.at < 45000 ? "online" : info.at ? "terakhir dilihat " + new Date(info.at).toLocaleString("id-ID", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+      if (el.textContent !== t) el.textContent = t;
+    }
+    if (!it) return;
+    (it.notes || []).forEach(function (n, i) {
+      var row = list.children[i];
+      if (!row || n.uid !== myId()) return;
+      var spans = row.querySelectorAll("span"), time = spans[spans.length - 1];
+      if (!time) return;
+      var v = row.querySelector("[data-centang]");
+      if (!v) { v = document.createElement("b"); v.setAttribute("data-centang", ""); time.parentNode.appendChild(v); time.style.display = "inline"; v.style.cssText = "margin-left:4px;font-size:11px;letter-spacing:-3px;float:right;padding-right:3px"; }
+      var mark = info.got[n.id] ? "✓✓" : "✓", color = info.read[n.id] ? "#34b7f1" : "";
+      if (v.textContent !== mark) v.textContent = mark;
+      if (v.style.color !== color) v.style.color = color;
+    });
+  }
+  function lihatFoto(src) {
+    var d = document.createElement("div"), img = document.createElement("img");
+    d.style.cssText = "position:fixed;inset:0;z-index:2147483600;background:#000e;display:flex;align-items:center;justify-content:center";
+    img.src = src; img.style.cssText = "max-width:100%;max-height:100%";
+    d.appendChild(img); d.onclick = function () { d.remove(); };
+    document.body.appendChild(d);
+  }
+  setInterval(function () { hadir(false); hias(); }, 10000);
+  window.addEventListener("hashchange", function () { setTimeout(function () { hadir(false); hias(); }, 300); });
+
   /* Tombol masuk tetap memakai markup PWA lama; video ditambahkan di sampingnya. */
   function entryButton(action, label, ic) {
     var b = document.createElement("button");
@@ -473,6 +576,7 @@
     return b;
   }
   function ensureEntryButtons() {
+    hias();
     var voices = document.querySelectorAll('[data-call="voice"]');
     for (var i = 0; i < voices.length; i++) {
       var voice = voices[i], parent = voice.parentNode;
@@ -500,6 +604,8 @@
       start(trigger.getAttribute("data-call") === "video");
       return;
     }
+    if (call && e.target === localVideo) { call.swap = !call.swap; draw(); return; }
+    if (call && closest(e.target, "#wl-call-avatar") && photoEl.getAttribute("src")) { lihatFoto(photoEl.src); return; }
     var b = closest(e.target, "[data-call-action]");
     if (!b || !call) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -512,9 +618,11 @@
       draw();
     } else if (action === "speaker") {
       c.speaker = !c.speaker; native("setSpeaker", [c.speaker]); draw();
-    } else if (action === "camera" && c.video) {
+    } else if (action === "camera") {
+      if (!c.stream) return;
+      if (!c.stream.getVideoTracks().length) { if (c.state === "on") nyalakanKamera(c); else toast("Tunggu tersambung dulu"); return; }
       c.cameraOn = !c.cameraOn;
-      applyTrackStates(c);
+      applyTrackStates(c); kabarKamera(c);
       draw();
     } else if (action === "flip" && c.video) flipCamera();
   }
@@ -530,7 +638,7 @@
     }
     var previous = c.facing;
     c.facing = next;
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: next }, audio: false }).then(function (stream) {
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: next, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }).then(function (stream) {
       if (call !== c) { stopStream(stream); return; }
       var track = stream.getVideoTracks()[0], old = c.stream.getVideoTracks()[0];
       if (!track) { stopStream(stream); return; }
@@ -556,9 +664,9 @@
   window.__withlisSetCallInsets = setCallInsets;
   /* Back native dapat memanggil ini untuk menutup panggilan terlebih dahulu. */
   window.__withlisEndCall = function () { if (call) { hangup(); return true; } return false; };
-  window.__withlisCallState = function () { return call ? { state: call.state, video: call.video, muted: call.muted, speaker: call.speaker, cameraOn: call.cameraOn } : null; };
+  window.__withlisCallState = function () { return call ? { state: call.state, video: call.video, cam: punyaKamera(call), muted: call.muted, speaker: call.speaker, cameraOn: call.cameraOn } : null; };
 
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) connect(); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) connect(); hadir(!document.hidden); hias(); });
   window.addEventListener("pagehide", function () { if (call) hangup(); });
   init();
   setTimeout(connect, 1500);
