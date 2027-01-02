@@ -319,11 +319,8 @@ public class NotifyService extends Service {
         int dDates = snap.optInt("dates") - prev.optInt("dates");
 
         String nama = namaPasangan(data);
+        cekWishlistBaru(sp, code, data, nama, notifyOn);
         if (notifyOn) {
-            if (dItems > 0) {
-                post(this, 2001, nama,
-                        nama + " menambahkan " + (dItems == 1 ? "wishlist" : dItems + " wishlist") + judulTerbaru(data, dItems), "#/home");
-            }
             if (dNotes > 0) postChat(data);
             if (dSaved > 0) {
                 post(this, 2003, "Tabungan bertambah",
@@ -396,13 +393,33 @@ public class NotifyService extends Service {
         return nama;
     }
 
-    /* ": Judul" kalau hanya satu wishlist baru (yang terbaru ada di urutan pertama). */
-    private static String judulTerbaru(String dataJson, int jumlah) {
-        if (jumlah != 1) return "";
+    /* Wishlist baru dikenali dari id yang belum pernah terlihat service ini, bukan dari
+       jumlah: jumlah dari halaman bisa mendahului server sehingga share sendiri
+       terbaca sebagai tambahan pasangan. */
+    private void cekWishlistBaru(SharedPreferences sp, String code, String dataJson, String nama, boolean notifyOn) {
         try {
-            String t = new JSONObject(dataJson).getJSONArray("items").getJSONObject(0).optString("title");
-            return t.isEmpty() ? "" : ": " + t;
-        } catch (Exception e) { return ""; }
+            JSONArray it = new JSONObject(dataJson).optJSONArray("items");
+            if (it == null) return;
+            Set<String> lama = sp.getStringSet("dilihat", null);
+            boolean awal = lama == null || !code.equals(sp.getString("dilihat_kode", ""));
+            Set<String> dilihat = awal ? new HashSet<String>() : new HashSet<>(lama);
+            Set<String> saya = idSaya();
+            int jumlah = 0;
+            String judul = "";
+            for (int i = 0; i < it.length(); i++) {
+                JSONObject o = it.optJSONObject(i);
+                if (o == null || !dilihat.add(o.optString("id"))) continue;
+                if (saya.contains(o.optString("by"))) continue;
+                jumlah++;
+                judul = o.optString("title");
+            }
+            sp.edit().putStringSet("dilihat", dilihat).putString("dilihat_kode", code).apply();
+            if (awal || !notifyOn || jumlah == 0) return;
+            String isi = jumlah == 1
+                    ? "wishlist" + (judul.isEmpty() ? "" : ": " + judul)
+                    : jumlah + " wishlist";
+            post(this, 2001, nama, nama + " menambahkan " + isi, "#/home");
+        } catch (Exception ignored) {}
     }
 
     /* ---------- pasangan tiba / pergi dari tempat tersimpan ---------- */
