@@ -138,14 +138,24 @@ public class LocationService extends Service implements LocationListener {
         String enc = Base64.encodeToString(iv, Base64.NO_WRAP) + "."
                 + Base64.encodeToString(c.doFinal(point.toString().getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
 
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        JSONObject loc = new JSONObject().put("enc", enc).put("at", iso.format(new Date()));
+
+        // ubah lokasi sendiri saja, supaya perubahan pasangan tidak tertimpa
+        try {
+            rpc("withlis_loc", new JSONObject().put("p_code", code).put("p_id", id).put("p_loc", loc));
+            return;
+        } catch (java.io.FileNotFoundException belumAda) {
+            // supabase/lokasi_atomik.sql belum dijalankan: pakai cara lama
+        }
+
         JSONArray rows = new JSONArray(rpc("withlis_get", new JSONObject().put("p_code", code)));
         if (rows.length() == 0) return; // ruang belum dibuat oleh app
         JSONObject data = rows.getJSONObject(0).getJSONObject("data");
         JSONObject locs = data.optJSONObject("locs");
         if (locs == null) locs = new JSONObject();
-        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
-        locs.put(id, new JSONObject().put("enc", enc).put("at", iso.format(new Date())));
+        locs.put(id, loc);
         data.put("locs", locs);
         rpc("withlis_save", new JSONObject().put("p_code", code).put("p_data", data));
     }
@@ -160,7 +170,9 @@ public class LocationService extends Service implements LocationListener {
             conn.setRequestProperty("apikey", NotifyService.SUPABASE_KEY);
             conn.setRequestProperty("Content-Type", "application/json");
             try (OutputStream out = conn.getOutputStream()) { out.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
-            if (conn.getResponseCode() / 100 != 2) throw new java.io.IOException("rpc " + fn);
+            int status = conn.getResponseCode();
+            if (status == 404) throw new java.io.FileNotFoundException(fn);
+            if (status / 100 != 2) throw new java.io.IOException("rpc " + fn);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[8192];
